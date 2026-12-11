@@ -7,7 +7,7 @@
   the atelier refactor: it REPLACED sill's lossy `Toml` module entirely, and the
   five consumers (perch / wand / chord / facet / ConfigSchema) import it.
 - Standalone OSS repo, NOT inside atelier — the EXPLICIT exception to the
-  family's "no new repos" rule (correctness-critical, sill has no CI,
+  family's "no new repos" rule (correctness-critical, sill had no CI,
   self-contained, fills a real Swift OSS gap, clean end-state). Canonical
   design brief: atelier `docs/swift-toml-edit.md`. Progress tracker: atelier
   `docs/refactor.md` §Roadmap (Sill-1). Don't restate those here — link them.
@@ -71,15 +71,15 @@
 - **Zero-dep** (pure Swift + Foundation, no SwiftPM TOML dependency),
   **Sendable**, **clockless** (no wall-clock reads) — the family principles.
 
-## This repo has REAL CI (unlike the rest of the family)
-- sill has NO CI; the app repos only build/test a macOS .app via the shared
-  composite action + a rolling-draft .zip release. Here correctness is the
-  product, so CI is the gate: build+test on macOS AND Linux (`ci.yml`); the
-  official `toml-test` conformance suite (the v1.0 coverage bar) against the
-  in-package `toml-decode` / `toml-encode` executables, and the round-trip
-  byte-identity goldens over the
-  family's real configs (committed under `Tests/TomlTests/Fixtures`). The v1.0
-  tag is cut only when conformance + byte-identity are fully passing.
+## CI
+- Correctness is the product, so CI is the gate: build+test on macOS AND Linux
+  (`ci.yml`), the official `toml-test` conformance suite (the v1.0 coverage
+  bar) against the in-package `toml-decode` / `toml-encode` executables, and
+  the round-trip byte-identity goldens over the family's real configs
+  (committed under `Tests/TomlTests/Fixtures`). The macOS job runs the
+  family's shared `swift-build` composite action, the one the app repos build
+  with. The v1.0 tag is cut only when conformance + byte-identity are fully
+  passing.
 - Linux is supported on purpose (Foundation-only, no AppKit) — keep the code
   `canImport(AppKit)`-free so the Linux + conformance jobs stay valid.
 
