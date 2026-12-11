@@ -1,15 +1,17 @@
 name: ci
 
-# REAL CI for swift-toml-edit — the atelier family's only repo with a genuine
-# correctness gate (sill itself has none). Build + test on macOS AND Linux.
-# A pure, zero-dep, Foundation-only TOML library must prove Linux parity, so
-# the Linux job is first-class (and runs the `toml-test` conformance suite
-# cheaply, without macOS minutes). The round-trip byte-identity goldens
-# over the family's real configs run inside `swift test`, so both jobs gate them.
+# Build + test on macOS AND Linux, plus the official toml-test conformance
+# suite. A pure, zero-dep, Foundation-only TOML library must prove Linux
+# parity, so the Linux job is first-class (and runs the `toml-test`
+# conformance suite cheaply, without macOS minutes). The round-trip
+# byte-identity goldens over the family's real configs run inside
+# `swift test`, so both test jobs gate them.
 #
-# This is deliberately NOT the family app build.yml (the macOS-only composite
-# action + `<app> config --validate` smoke): there is no .app, no signing, no
-# validate smoke, and we WANT Linux.
+# test-macos runs the family's shared swift-build composite action, as the app
+# repos' build.yml does. Their package, signing and `config --validate` smoke
+# steps are each app's own steps after the composite, and this library has
+# none of them. The composite is macOS-only, so the Linux and conformance
+# jobs keep their own steps.
 
 on:
   push:
@@ -24,9 +26,14 @@ permissions:
   contents: read
 
 jobs:
-  # ---- macOS: matches the family toolchain floor ----
+  # macos-26, the runner the app repos' build.yml runs this composite on, so
+  # the package is tested with the toolchain its consumers' CI builds it with.
+  # The macOS 13 `platforms:` floor needs no older runner: Swift checks API
+  # availability against the deployment target, whatever the SDK. The Linux
+  # jobs' swift:6.0 image tests the Swift 6.0 tools-version floor. bite.yml
+  # names this runner too.
   test-macos:
-    runs-on: macos-15
+    runs-on: macos-26
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7
@@ -34,25 +41,9 @@ jobs:
           # Build/test only — zero-dep SwiftPM never fetches a remote package
           # and nothing pushes. Drop the persisted checkout token. t-yaxa
           persist-credentials: false
-      - uses: maxim-lobanov/setup-xcode@ed7a3b1fda3918c0306d1b724322adc0b8cc0a90 # v1
-        with:
-          xcode-version: latest-stable
-      # Zero-dep → key the SPM cache on Package.swift only (no Package.resolved).
-      - uses: actions/cache@v6
-        with:
-          path: |
-            .build
-            ~/Library/Caches/org.swift.swiftpm
-          key: ${{ runner.os }}-spm-${{ hashFiles('Package.swift') }}
-          restore-keys: ${{ runner.os }}-spm-
-      - name: Show toolchain
-        run: swift --version
-      - name: Build (release)
-        run: swift build -c release
-      - name: Test
-        run: swift test
+      - uses: akira-toriyama/.github/actions/swift-build@v2
 
-  # ---- Linux: prove parity for a general-purpose OSS TOML lib (no AppKit) ----
+  # Linux: prove parity for a general-purpose OSS TOML lib (no AppKit).
   test-linux:
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -70,10 +61,10 @@ jobs:
       - name: Test
         run: swift test
 
-  # ---- Official toml-test conformance (the correctness gate that makes this
-  #      a real OSS TOML library). Runner is a Go program embedding the corpus;
-  #      pinned to v2.2.0 for reproducibility and to TOML 1.0.0 on every run
-  #      (v2 defaults to 1.1, whose draft tests a 1.0 parser must reject). ----
+  # Official toml-test conformance (the correctness gate that makes this a
+  # real OSS TOML library). The runner is a Go program embedding the corpus,
+  # pinned to v2.2.0 for reproducibility and to TOML 1.0.0 on every run (v2
+  # defaults to 1.1, whose draft tests a 1.0 parser must reject).
   conformance:
     runs-on: ubuntu-latest
     timeout-minutes: 20

@@ -25,6 +25,8 @@ jobs:
   bite:
     uses: akira-toriyama/.github/.github/workflows/swift-bite.yml@v2
     with:
-      # Matches ci.yml's test-macos runner (the package floor is macOS 13; the
-      # reusable's default is the app family's macos-26).
-      runner: macos-15
+      # The runner of ci.yml's test-macos: swift-bite runs the tests against
+      # the pre-change tree on the runner where test-macos runs them against
+      # the change. Named here, not left to the reusable's default, so that a
+      # change of the default cannot split the two.
+      runner: macos-26
