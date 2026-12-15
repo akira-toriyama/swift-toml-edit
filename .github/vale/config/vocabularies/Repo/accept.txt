@@ -1,0 +1,11 @@
+# Words this repository uses that Vale does not know, one per line.
+camelCase
+dataview
+DOM's
+fuzzer
+lexing
+lexLines
+parseFlat
+pragma
+STE's
+tomlkit
