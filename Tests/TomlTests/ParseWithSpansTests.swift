@@ -215,6 +215,60 @@ import Foundation
     #expect(r.entrySpans[[.key(#"a\tb"#), .key("x")]]?.value == Toml.SourceSpan(line: 2, column: 5))
 }
 
+// MARK: - A `[header]` without keys
+
+private struct KeylessHeader: CustomTestStringConvertible, Sendable {
+    let source: String
+    /// The path the last header of `source` opens.
+    let header: [String]
+    let tree: [String: Toml.Value]
+    var testDescription: String { source.replacingOccurrences(of: "\n", with: " ⏎ ") }
+}
+
+private let keylessHeaders: [KeylessHeader] = [
+    .init(source: "[a]", header: ["a"], tree: ["a": .table([:])]),
+    .init(source: "[a.b]", header: ["a", "b"], tree: ["a": .table(["b": .table([:])])]),
+    // The table is already there: its contents stay.
+    .init(source: "[a.b]\n[a]", header: ["a"], tree: ["a": .table(["b": .table([:])])]),
+    .init(source: "[a.b]\nx = 1\n[a]", header: ["a"],
+          tree: ["a": .table(["b": .table(["x": .int(1)])])]),
+    .init(source: "a.b = 1\n[a]", header: ["a"], tree: ["a": .table(["b": .int(1)])]),
+    .init(source: "a = {x = 1}\n[a]", header: ["a"], tree: ["a": .table(["x": .int(1)])]),
+    // An array-of-tables: the header lands in the last row.
+    .init(source: "[[a]]\nx = 1\n[[a]]\ny = 2\n[a]", header: ["a"],
+          tree: ["a": .arrayOfTables([
+              .init(fields: ["x": .int(1)], span: .init(line: 1, column: 1)),
+              .init(fields: ["y": .int(2)], span: .init(line: 3, column: 1)),
+          ])]),
+    .init(source: "[[a]]\nx = 1\n[[a]]\ny = 2\n[a.b]", header: ["a", "b"],
+          tree: ["a": .arrayOfTables([
+              .init(fields: ["x": .int(1)], span: .init(line: 1, column: 1)),
+              .init(fields: ["y": .int(2), "b": .table([:])], span: .init(line: 3, column: 1)),
+          ])]),
+    // Not a table: redefinition is not policed, and the header wins.
+    .init(source: "a = 1\n[a]", header: ["a"], tree: ["a": .table([:])]),
+    .init(source: "a = 1\n[a.b]", header: ["a", "b"], tree: ["a": .table(["b": .table([:])])]),
+]
+
+@Test(arguments: keylessHeaders)
+private func headerWithoutKeysOpensATable(_ c: KeylessHeader) throws {
+    #expect(try Toml.parse(c.source) == c.tree)
+    // The same header with one key gives the same tree plus that key.
+    var keyed = c.tree
+    Toml.write(&keyed, path: c.header + ["k"], value: .bool(true))
+    #expect(try Toml.parse(c.source + "\nk = true\n") == keyed)
+}
+
+@Test func headerWithoutKeysKeepsItsSpan() throws {
+    let r = try Toml.parseWithSpans("[[a]]\nx = 1\n  [a.b]\n[c]\n")
+    #expect(r.headerSpans == [
+        [.key("a"), .index(0)]: .init(line: 1, column: 1),
+        [.key("a"), .index(0), .key("b")]: .init(line: 3, column: 3),
+        [.key("c")]: .init(line: 4, column: 1),
+    ])
+    #expect(r.entrySpans.count == 1)
+}
+
 // MARK: - Corpus (outcome pins)
 
 @Test func handCorpusOutcomes() {

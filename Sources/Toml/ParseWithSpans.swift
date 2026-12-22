@@ -1,12 +1,12 @@
 // parseWithSpans — the ONE strict engine of the lossy projection: tile the
 // document with `Annotated(parsing:)` and FOLD the DOM into the nested
 // `[String: Value]` tree through the shared write helpers (`write` /
-// `appendArrayOfTablesRow` / `writeIntoArrayOfTablesRow`), recording each
-// entry's / header's line+column on the way. `Toml.parse` returns this fold's
-// `.tree`. Because rendering an unedited DOM is byte-identical to the source,
-// each node's line is derived exactly by counting the newlines of the raw
-// spans walked so far — no coordinates are stored in the DOM, because an
-// edit would stale them.
+// `openTable` / `appendArrayOfTablesRow` / `writeIntoArrayOfTablesRow`),
+// recording each entry's / header's line+column on the way. `Toml.parse`
+// returns this fold's `.tree`. Because rendering an unedited DOM is
+// byte-identical to the source, each node's line is derived exactly by
+// counting the newlines of the raw spans walked so far — no coordinates are
+// stored in the DOM, because an edit would stale them.
 //
 // The fold preserves the LOSSY projection's semantics, not the strict
 // decoder's:
@@ -225,8 +225,9 @@ public extension Toml {
             let path = splitDottedPath(inner.trimmingCharacters(in: .whitespaces))
             let span = SourceSpan(line: headerLine, column: headerColumn)
 
-            if case .arrayElement = block.kind {
-                appendArrayOfTablesRow(&tree, path: path, span: span)
+            switch block.kind {
+            case .arrayElement: appendArrayOfTablesRow(&tree, path: path, span: span)
+            case .table:        openTable(&tree, path: path)
             }
             headerSpans[attributedPath(path)] = span
             advance(block.headerRaw)

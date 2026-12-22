@@ -93,9 +93,10 @@ public enum Toml {
 
     /// Parse into a NESTED root dictionary, throwing `ParseError` on the
     /// first malformed header / missing `=` / unrecognised scalar.
-    /// Dotted keys + headers fold to nested `.table`; `[[a.b]]` appends
-    /// to `a[last].b`; every AoT row is a `Row` carrying the `SourceSpan`
-    /// of its `[[header]]` (see Span.swift).
+    /// Dotted keys + headers fold to nested `.table`, and a `[header]` with
+    /// no keys leaves an empty one; `[[a.b]]` appends to `a[last].b`; every
+    /// AoT row is a `Row` carrying the `SourceSpan` of its `[[header]]` (see
+    /// Span.swift).
     ///
     /// Delegates to `parseWithSpans` — ONE strict engine, so the tree and
     /// the spans can never disagree. The strictness is the tiler's: a
@@ -435,7 +436,7 @@ public enum Toml {
     // Internal (not private): the WRITERS of the strict nested tree —
     // `parseWithSpans`'s DOM fold (and therefore `parse`) builds through
     // them. Do not fork them: the tree semantics `parse` promises live here.
-    // All three drill into an array-of-tables' LAST element on the way
+    // All of them drill into an array-of-tables' LAST element on the way
     // (TOML 1.0: `[aot.sub]` and `[[aot.sub]]` bind to the most recent
     // element); overwriting the AoT node with a fresh table would drop the
     // array and every field already written to that element.
@@ -455,6 +456,24 @@ public enum Toml {
         if case .table(let t) = table[path[0]] { inner = t } else { inner = [:] }
         write(&inner, path: Array(path.dropFirst()), value: value)
         table[path[0]] = .table(inner)
+    }
+
+    /// Open `[path]`. A table already there keeps its contents, and an
+    /// array-of-tables stands for its last row; anything else becomes an empty
+    /// table. That is the tree `write` leaves for a key under the header, minus
+    /// the key, so a header without keys is not lost.
+    static func openTable(_ table: inout [String: Value], path: [String]) {
+        guard let head = path.first else { return }
+        let rest = Array(path.dropFirst())
+        if case .arrayOfTables(var rows) = table[head], !rows.isEmpty {
+            openTable(&rows[rows.count - 1].fields, path: rest)
+            table[head] = .arrayOfTables(rows)
+            return
+        }
+        var inner: [String: Value]
+        if case .table(let t) = table[head] { inner = t } else { inner = [:] }
+        openTable(&inner, path: rest)
+        table[head] = .table(inner)
     }
 
     static func appendArrayOfTablesRow(_ table: inout [String: Value],
