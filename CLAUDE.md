@@ -1,98 +1,74 @@
 # CLAUDE.md — swift-toml-edit
 
-## What this is
-- `swift-toml-edit` = the atelier family's ONE format-preserving TOML library
-  (Swift's missing toml_edit / tomlkit). Module name is `Toml` (bare,
-  idiomatic — like `Algorithms` / `OrderedCollections`). This is **Sill-1** of
-  the atelier refactor: it REPLACED sill's lossy `Toml` module entirely, and the
-  five consumers (perch / wand / chord / facet / ConfigSchema) import it.
-- Standalone OSS repo, NOT inside atelier — the EXPLICIT exception to the
-  family's "no new repos" rule (correctness-critical, sill had no CI,
-  self-contained, fills a real Swift OSS gap, clean end-state). Canonical
-  design brief: atelier `docs/swift-toml-edit.md`. Progress tracker: atelier
-  `docs/refactor.md` §Roadmap (Sill-1). Don't restate those here — link them.
+## これは何か
+- `swift-toml-edit` は、atelier family で**唯一の**、書式を保つ TOML ライブラリ（Swift に欠けていた toml_edit /
+  tomlkit）。module 名は `Toml`（`Algorithms` / `OrderedCollections` と同じ、修飾の無い idiomatic な名前）。これは
+  atelier の refactor の **Sill-1** にあたる。sill の、書式を失う `Toml` module をすべて置き換えたもので、5 つの利用者
+  （perch / wand / chord / facet / ConfigSchema）がこれを import する。
+- 独立した OSS の repo で、atelier の中には無い。family の「新しい repo を作らない」規則の、**明示された**例外にあたる
+  （正しさが決定的に重要、sill に CI が無かった、自己完結している、Swift の OSS の実際の空白を埋める、きれいな最終形に
+  なる）。設計の brief の正本は atelier の `docs/swift-toml-edit.md`。進捗の記録は atelier の `docs/refactor.md`
+  §Roadmap（Sill-1）。その内容をここで書き直さず、リンクする。
 
-## The mandate: format-preserving
-- TOML config in this family is hand-curated — comments, ordering, blank lines,
-  indentation and the `#:schema` pragma are load-bearing. The library MUST
-  round-trip them. The first real need is editing array-of-tables blocks
-  (`[[tome.item]]` / `[[cast.rule]]`) — reorder / delete — without disturbing
-  surrounding formatting (wand#130 / facet DnD).
+## 使命: 書式を保つ
+- この family の TOML の設定は手で整えられている。コメント、順序、空行、インデント、`#:schema` pragma には意味がある。
+  ライブラリはそれらを round-trip **しなければならない**。最初の実需は、array-of-tables のブロック（`[[tome.item]]` /
+  `[[cast.rule]]`）の編集、つまり並べ替えと削除を、周りの書式を乱さずに行うこと（wand#130 / facet の DnD）。
 
-## Architecture: one lossless DOM + a lossy projection
-- **Lossless `Toml.Annotated` DOM**: value-type (struct/enum), Sendable; each
-  node carries its raw spelling + attached trivia. Editing is FUNCTIONAL —
-  `reorderingArrayOfTables(...)` / `removing(...)` return a NEW document (Swift
-  value semantics); no in-place mutation API. The DOM's node types are nested
-  under `Annotated` (`Toml.Annotated.Table` / `.Value` / `.Key` / …) so they do
-  not collide with the lossy `Toml.Value` / `Toml.Document` names.
-- **Lossy projection**: re-exposes the read API under the SAME names sill's
-  `Toml` had — `parse` (nested, strict), `parseFlat` (flat, lenient), `Value`,
-  `Document`, the accessors. The gated unification is COMPLETE for the
-  strict path: `parseWithSpans` (2.3.0, t-0030/chord#159) derives the nested
-  tree from the lossless DOM and adds per-entry/per-header line+column spans
-  (`SpannedTree`/`PathSegment`/`EntrySpans`) for chord's column-precise
-  `(config.toml:N:C)` warnings, and since v3.0.0 `parse` DELEGATES to it —
-  the line-based strict scanner is retired (chord, its only consumer, moved
-  to `parseWithSpans` first: chord#178–#180). The old equivalence deltas are
-  now `parse`'s contract, pinned in ParseWithSpansTests: CRLF documents
-  parse correctly; triple-quoted spellings and tiler-rejected garbage (a
-  control char in a comment, a `[]` header, an invalid bare key) throw.
-  `parseFlat` stays a line scanner BY DESIGN — its leniency can't ride the
-  strict tiler.
-  Source attribution: `parse`'s `Value.arrayOfTables` holds `[Row]` (each row's
-  `fields` + the `[[header]]` `SourceSpan` — see `Span.swift`), NOT a bare
-  `[[String: Value]]`. This replaced the old synthetic `__line__`/`lineKey`
-  dict key (2.0.0) — a typed location that can't shadow a user key and rides
-  on value-copy when a consumer clones a row. `parseFlat` keeps plain
-  `[[String: Value]]` rows (its flat consumers don't attribute warnings).
-- Edit ops are deliberately MINIMAL: AoT reorder/delete + serialize, and —
-  since v2.1.0 (t-12az, facet's config auto-persist prereq) — per-element
-  VALUE writes (`settingValue` / `upsertingValue` on one AoT element,
-  `settingArrayValue` under a std table, values spelled via the public
-  `Toml.encode`), plus — v2.3.0 (t-sgqk, facet's isolate-desktop `match`
-  persistence) — the scalar twin `settingValue(_:atTable:forKey:)` for a
-  single `[path]` table entry (same engine + no-op guards as the array
-  form). From-scratch emit and APPENDING a whole new AoT element stay
-  YAGNI — do not add them.
+## アーキテクチャ: 1 つの lossless DOM と lossy projection
+- **lossless な `Toml.Annotated` DOM**: 値型（struct/enum）で Sendable。各 node は、元の綴りと、付随する trivia を
+  持つ。編集は**関数的**で、`reorderingArrayOfTables(...)` / `removing(...)` は**新しい**文書を返す（Swift の値の
+  意味論）。その場で書き換える API は無い。DOM の node の型は `Annotated` の下に入れ子にしてある
+  （`Toml.Annotated.Table` / `.Value` / `.Key` / …）。lossy 側の名前 `Toml.Value` / `Toml.Document` と衝突させない
+  ため。
+- **lossy projection**: 読み取りの API を、sill の `Toml` が持っていたのと**同じ**名前で公開し直す。`parse`（入れ子、
+  strict）、`parseFlat`（flat、lenient）、`Value`、`Document`、各 accessor がそれにあたる。gate 付きの統一は、strict の
+  経路では**完了**している。`parseWithSpans`（2.3.0、t-0030/chord#159）は、入れ子の tree を lossless DOM から導き、
+  entry ごと・header ごとの行と列の span（`SpannedTree`/`PathSegment`/`EntrySpans`）を足す。これは chord の、列まで
+  正確な `(config.toml:N:C)` の警告のためにある。v3.0.0 からは `parse` がそれに**委譲する**。行ベースの strict な
+  scanner は引退した（唯一の利用者だった chord が、先に `parseWithSpans` へ移った: chord#178–#180）。
+  以前の等価性の差分は、今では `parse` の契約で、ParseWithSpansTests が固定している。CRLF の文書は正しく parse される。
+  三重引用符の綴りと、tiler が拒むゴミ（コメントの中の制御文字、`[]` の header、不正な bare key）は throw する。
+  `parseFlat` は、**設計として**行 scanner のままにする。その寛容さは strict な tiler には載らない。
+  出どころの記録: `parse` の `Value.arrayOfTables` が持つのは `[Row]`（各行の `fields` と、`[[header]]` の
+  `SourceSpan`。`Span.swift` を見る）で、素の `[[String: Value]]` **ではない**。これは、以前の合成した
+  `__line__`/`lineKey` という dict の key を置き換えた（2.0.0）。型の付いた位置なので、ユーザーの key を隠すことが無く、
+  利用者が行を複製するときは値のコピーに載って運ばれる。`parseFlat` は素の `[[String: Value]]` の行のままにする
+  （flat の利用者は、警告に出どころを付けない）。
+- 編集の操作は、意図して**最小**にしてある。1 つ目は、AoT の並べ替え・削除と serialize。2 つ目は、v2.1.0 から
+  （t-12az、facet の設定の自動保存の前提）の、要素ごとの**値**の書き込み（AoT の 1 要素への `settingValue` /
+  `upsertingValue`、std table の下の `settingArrayValue`。値は公開の `Toml.encode` で綴る）。3 つ目は、v2.3.0
+  （t-sgqk、facet の isolate-desktop の `match` の保存）の、scalar 版の対 `settingValue(_:atTable:forKey:)`。単一の
+  `[path]` の table の 1 entry に使う（engine と no-op の guard は、array の形と同じ）。ゼロからの emit と、新しい AoT の
+  要素を丸ごと**追加**することは YAGNI のままで、足さない。
 
-## Invariants (death-before-violation)
-- **Round-trip byte-identity**: if you don't change a block, read→write is
-  byte-for-byte identical; changing one block leaves every other block (and
-  CRLF / BOM / mixed indentation) untouched.
-- **Full format-preservation**: anything we can parse, we can round-trip. The
-  lenient `parseFlat` "skip the bad line" behavior is reproduced in the LOSSY
-  PROJECTION layer — the lossless parse is strict.
-- **Trivia attribution**: comments and blank lines travel with the header block
-  that immediately FOLLOWS them; leading file-level comments are document-level
-  trivia (the wand#129 rule).
-- **The daemon never writes config** (family rule): this library is
-  String/DOM → String only — NO file IO. Edited output goes to the caller.
-- **Zero-dep** (pure Swift + Foundation, no SwiftPM TOML dependency),
-  **Sendable**, **clockless** (no wall-clock reads) — the family principles.
+## 不変条件（破るくらいなら死ぬ）
+- **round-trip の byte 一致**: ブロックを変えなければ、read→write は byte 単位で一致する。1 つのブロックを変えても、
+  ほかのブロックはすべて（CRLF / BOM / 混在したインデントも）そのまま残る。
+- **書式の完全な保持**: parse できるものは、すべて round-trip できる。lenient な `parseFlat` の「悪い行を飛ばす」
+  振る舞いは **lossy projection** の層で再現する。lossless の parse は strict。
+- **trivia の帰属**: コメントと空行は、その**直後に続く** header のブロックと一緒に動く。ファイル先頭の、ファイル全体への
+  コメントは、文書レベルの trivia になる（wand#129 の規則）。
+- **daemon は設定を書かない**（family の規則）: このライブラリは String/DOM → String だけで、ファイル IO は**しない**。
+  編集した出力は呼び出し側に渡る。
+- **依存ゼロ**（純粋な Swift + Foundation、SwiftPM の TOML への依存なし）、**Sendable**、**clockless**（壁時計を
+  読まない）。family の原則にあたる。
 
 ## CI
-- Correctness is the product, so CI is the gate: build+test on macOS AND Linux
-  (`ci.yml`), the official `toml-test` conformance suite (the v1.0 coverage
-  bar) against the in-package `toml-decode` / `toml-encode` executables, and
-  the round-trip byte-identity goldens over the family's real configs
-  (committed under `Tests/TomlTests/Fixtures`). The macOS job runs the
-  family's shared `swift-build` composite action, the one the app repos build
-  with. The v1.0 tag is cut only when conformance + byte-identity are fully
-  passing.
-- Linux is supported on purpose (Foundation-only, no AppKit) — keep the code
-  `canImport(AppKit)`-free so the Linux + conformance jobs stay valid.
+- 正しさが製品なので、CI が gate になる。macOS **と** Linux の両方での build+test（`ci.yml`）、package 内の実行ファイル
+  `toml-decode` / `toml-encode` に対する公式の `toml-test` の適合 suite（v1.0 の網羅の基準）、family の実際の設定に
+  対する round-trip の byte 一致の golden（`Tests/TomlTests/Fixtures` にコミット済み）がある。macOS の job は、family で
+  共有する composite action `swift-build` を動かす。アプリの repo が build に使うものと同じ。v1.0 の tag は、適合と
+  byte 一致が完全に通ったときだけ切る。
+- Linux は意図して対応している（Foundation だけで、AppKit なし）。Linux と適合の job が有効であり続けるように、コードは
+  `canImport(AppKit)` の無い状態に保つ。
 
-## Conventions inherited from the family
-- Commits: gitmoji-driven (`<:gitmoji:>[(<scope>)][!] <subject>`), enforced by
-  the reusable commit-lint; glyph derives the release version and notes from
-  them (rolling draft on push to main — publishing the draft cuts the tag).
-  License: MIT.
-- Respond to the maintainer in Japanese (code / identifiers stay in the
-  existing English conventions).
-- The brief's implementation order has fully LANDED: the lib was built against
-  the family's real configs as goldens, all five consumers import the external
-  `Toml` package (the swap landed piecemeal, not as the planned one wave —
-  same end-state), and sill's in-tree `Toml` is removed. Current state lives
-  in each consumer's `Package.resolved`, not here. App write-back UX
-  (wand#130 etc.) is separate product work, still ahead.
+## family から受け継いだ慣習
+- commit: gitmoji 駆動（`<:gitmoji:>[(<scope>)][!] <subject>`）で、reusable の commit-lint が強制する。glyph が
+  release の版と notes をそこから導く（main への push ごとの rolling draft。draft を publish すると tag が切られる）。
+  ライセンスは MIT。
+- maintainer には日本語で返答する（コードと識別子は、既存の英語の慣習のままにする）。
+- brief の実装順は、すべて**完了**した。ライブラリは family の実際の設定を golden にして作られ、5 つの利用者はすべて
+  外部の `Toml` package を import している（切り替えは、計画した 1 回の波ではなく少しずつ入った。最終形は同じ）。sill の
+  repo の中にあった `Toml` は削除された。今の状態は、ここではなく、各利用者の `Package.resolved` にある。アプリの書き戻しの
+  UX（wand#130 など）は別の製品の作業で、まだこれから。
