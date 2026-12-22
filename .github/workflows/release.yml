@@ -41,7 +41,7 @@ jobs:
   release:
     # No `glyph-version` input: the reusable installs the binary of the tag it
     # is pinned to (job.workflow_ref), so the two cannot drift.
-    uses: akira-toriyama/glyph/.github/workflows/release.yml@v8.1.0
+    uses: akira-toriyama/glyph/.github/workflows/release.yml@v8.1.1
     with:
       dry-run: ${{ github.event.inputs.dry_run == 'true' }}
       # No leading `---`: glyph appends the footer after exactly one separator
