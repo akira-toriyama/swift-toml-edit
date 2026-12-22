@@ -60,6 +60,8 @@
   対する round-trip の byte 一致の golden（`Tests/TomlTests/Fixtures` にコミット済み）がある。macOS の job は、family で
   共有する composite action `swift-build` を動かす。アプリの repo が build に使うものと同じ。v1.0 の tag は、適合と
   byte 一致が完全に通ったときだけ切る。
+- commit の前に、`swift build` と `swift test` の両方を手元で通す。macOS の toolchain（手元と CI）は、hub の
+  [docs/swift-toolchain.md](https://github.com/akira-toriyama/.github/blob/main/docs/swift-toolchain.md) にある。
 - Linux は意図して対応している（Foundation だけで、AppKit なし）。Linux と適合の job が有効であり続けるように、コードは
   `canImport(AppKit)` の無い状態に保つ。
 
