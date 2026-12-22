@@ -43,10 +43,10 @@
 //   • inline-table INTERIORS are not indexed — the entry is the unit (YAGNI:
 //     chord's warnings point at fields, which are scalars or arrays);
 //   • spans mirror the tree's last-write-wins, so the surviving value owns the
-//     path; a span under a subtree that a later assignment REPLACED wholesale
-//     (e.g. `k.x = 1` then `k = 5`) dangles — resolve spans against the tree
-//     you read values from and treat a miss as "no location", same as a nil
-//     `Row.span`.
+//     path; a span at or under a value that a later assignment or `[header]`
+//     REPLACED wholesale (e.g. `k.x = 1` then `k = 5`, or `k = 5` then `[k]`)
+//     dangles — resolve spans against the tree you read values from and treat
+//     a miss as "no location", same as a nil `Row.span`.
 
 import Foundation
 
