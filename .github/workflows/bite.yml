@@ -23,7 +23,7 @@ concurrency:
 
 jobs:
   bite:
-    uses: akira-toriyama/.github/.github/workflows/swift-bite.yml@v2
+    uses: akira-toriyama/.github/.github/workflows/swift-bite.yml@1b4353fd92a4e6af3d42ac78c7cdad802dff519e
     with:
       # The runner of ci.yml's test-macos: swift-bite runs the tests against
       # the pre-change tree on the runner where test-macos runs them against
