@@ -22,7 +22,7 @@ public extension Toml.TypedValue {
         var out = ""
         for (key, value) in kvs {
             out += Toml.encodeKey(key)
-            out += " = "
+            out += "="
             value.appendInline(to: &out)
             out += "\n"
         }
@@ -51,7 +51,7 @@ public extension Toml.TypedValue {
             for (i, kv) in kvs.enumerated() {
                 if i > 0 { out += ", " }
                 out += Toml.encodeKey(kv.key)
-                out += " = "
+                out += "="
                 kv.value.appendInline(to: &out)
             }
             out += "}"
