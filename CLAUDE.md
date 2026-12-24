@@ -19,7 +19,7 @@
 - **lossless な `Toml.Annotated` DOM**: 値型（struct/enum）で Sendable。各 node は、元の綴りと、付随する trivia を
   持つ。編集は**関数的**で、`reorderingArrayOfTables(...)` / `removing(...)` は**新しい**文書を返す（Swift の値の
   意味論）。その場で書き換える API は無い。DOM の node の型は `Annotated` の下に入れ子にしてある
-  （`Toml.Annotated.Table` / `.Value` / `.Key` / …）。lossy 側の名前 `Toml.Value` / `Toml.Document` と衝突させない
+  （`Toml.Annotated.Block` / `.Body` / `.Entry`）。lossy 側の名前 `Toml.Value` / `Toml.Document` と衝突させない
   ため。
 - **lossy projection**: 読み取りの API を、sill の `Toml` が持っていたのと**同じ**名前で公開し直す。`parse`（入れ子、
   strict）、`parseFlat`（flat、lenient）、`Value`、`Document`、各 accessor がそれにあたる。gate 付きの統一は、strict の
@@ -66,9 +66,10 @@
   `canImport(AppKit)` の無い状態に保つ。
 
 ## family から受け継いだ慣習
-- commit: gitmoji 駆動（`<:gitmoji:>[(<scope>)][!] <subject>`）で、reusable の commit-lint が強制する。glyph が
-  release の版と notes をそこから導く（main への push ごとの rolling draft。draft を publish すると tag が切られる）。
-  ライセンスは MIT。
+- commit: 文法の正本は、この repo の [glyph.toml](glyph.toml) で、reusable の commit-lint が強制する。文章の規則は、
+  fleet の [CONTRIBUTING.md](https://github.com/akira-toriyama/.github/blob/main/CONTRIBUTING.md)。shortcode は
+  `glyph emoji` の一覧から選ぶ。glyph が release の版と notes を commit から導く（main への push ごとの rolling draft。
+  draft を publish すると tag が切られる）。ライセンスは MIT。
 - maintainer には日本語で返答する（コードと識別子は、既存の英語の慣習のままにする）。
 - brief の実装順は、すべて**完了**した。ライブラリは family の実際の設定を golden にして作られ、5 つの利用者はすべて
   外部の `Toml` package を import している（切り替えは、計画した 1 回の波ではなく少しずつ入った。最終形は同じ）。sill の
