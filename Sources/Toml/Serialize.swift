@@ -99,13 +99,7 @@ extension Toml {
     /// A key as a bare key if it is a non-empty ASCII `[A-Za-z0-9_-]+`, else a
     /// basic-quoted key (empty keys included).
     static func encodeKey(_ k: String) -> String {
-        if !k.isEmpty && k.unicodeScalars.allSatisfy({
-            ($0 >= "A" && $0 <= "Z") || ($0 >= "a" && $0 <= "z")
-                || ($0 >= "0" && $0 <= "9") || $0 == "_" || $0 == "-"
-        }) {
-            return k
-        }
-        return encodeBasicString(k)
+        !k.isEmpty && k.unicodeScalars.allSatisfy(isBareKeyScalar) ? k : encodeBasicString(k)
     }
 
     /// A basic string literal: double-quoted, with the TOML escapes applied and
