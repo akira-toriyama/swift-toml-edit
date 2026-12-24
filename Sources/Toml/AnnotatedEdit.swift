@@ -20,9 +20,9 @@
 // separators between N elements, the element that lands LAST may gain or
 // lose a trailing blank. Identity permutations are byte-stable.
 //
-// ASSUMES newline-terminated lines: moving a final line that lacks a trailing
-// newline to a non-final slot would need one added — unimplemented, because
-// every hand-edited family config ends in `\n`.
+// The document's last line may lack a terminator. An edit that puts another
+// line after it terminates it first, so the two never merge. An element that a
+// reorder moves into the last slot keeps its own terminator.
 
 public extension Toml.Annotated {
 
@@ -63,6 +63,10 @@ public extension Toml.Annotated {
                 newBlocks.append(blocks[idx])
                 idx += 1
             }
+        }
+        for i in newBlocks.indices.dropLast()
+        where Self.terminator(of: newBlocks[i].render()) == nil {
+            newBlocks[i].terminateLastLine(with: lastTerminator)
         }
         var copy = self
         copy.blocks = newBlocks
@@ -118,29 +122,32 @@ public extension Toml.Annotated {
     /// Set-or-insert: like `settingValue(_:atArrayOfTablesElement:…)`, but a
     /// missing `key` is APPENDED after the element's last entry (before any
     /// trailing trivia), inheriting that sibling's indent + line terminator.
-    /// A final sibling lacking a terminator gets one added — the one
-    /// neighbouring byte an edit may touch. No-ops, never invalid TOML: a
+    /// When the line above the new entry lacks a terminator, it gets one — the
+    /// only neighbouring bytes an edit may touch. No-ops, never invalid TOML: a
     /// missing element (no element append — see the file head), and a `key`
     /// already defined another way — by a dotted sibling (`key.x = …`) or a
     /// sub-block the element owns (`[path.key]`).
     func upsertingValue(_ value: Toml.Value, inArrayOfTablesElement path: [String],
                         ordinal: Int, forKey key: String) -> Self {
-        let ranges = blockRangesOfArrayOfTables(at: path)
-        guard ranges.indices.contains(ordinal) else { return self }
-        let bi = ranges[ordinal].lowerBound
+        let heads = blockIndices(ofArrayOfTablesAt: path)
+        guard heads.indices.contains(ordinal) else { return self }
+        let bi = heads[ordinal]
         let token = Toml.encode(value)
         var copy = self
         if let ei = blocks[bi].body.entries.firstIndex(where: { $0.key == [key] }) {
             copy.blocks[bi].body.entries[ei] =
                 Self.settingRaw(blocks[bi].body.entries[ei], to: token)
         } else {
-            let owned = blocks[(bi + 1)..<ranges[ordinal].upperBound]
+            // Sub-tables bind to this element until the next element of `path`
+            // or of an array above it, even past an unrelated block — where
+            // `blockRangesOfArrayOfTables` stops.
+            let end = blocks[(bi + 1)...].firstIndex {
+                $0.kind == .arrayElement && path.starts(with: $0.path)
+            } ?? blocks.count
             guard !Self.appendCollides(key: key, body: blocks[bi].body,
-                                       basePath: path, subBlocks: owned)
+                                       basePath: path, subBlocks: blocks[(bi + 1)..<end])
             else { return self }
-            copy.blocks[bi].body = Self.appending(
-                blocks[bi].body, key: key, token: token,
-                fallbackTerminator: Self.terminator(of: blocks[bi].headerRaw))
+            copy.blocks[bi] = appending(key: key, token: token, to: blocks[bi])
         }
         return copy
     }
@@ -236,9 +243,7 @@ private extension Toml.Annotated {
                 guard !Self.appendCollides(key: key, body: blocks[bi].body,
                                            basePath: path, subBlocks: blocks[...])
                 else { return self }
-                copy.blocks[bi].body = Self.appending(
-                    blocks[bi].body, key: key, token: token,
-                    fallbackTerminator: Self.terminator(of: blocks[bi].headerRaw))
+                copy.blocks[bi] = appending(key: key, token: token, to: blocks[bi])
             }
             return copy
         }
@@ -253,7 +258,7 @@ private extension Toml.Annotated {
             // Scalar-level check: a CRLF end folds into one Character, so
             // hasSuffix("\n") would misfire and add a stray LF.
             if copy.blocks.isEmpty { copy.root.trailing += "\n" }
-            else { copy.blocks[copy.blocks.count - 1].body.trailing += "\n" }
+            else { copy.blocks[copy.blocks.count - 1].terminateLastLine(with: "\n") }
         }
         let header = "[" + path.map(Toml.encodeKey).joined(separator: ".") + "]\n"
         copy.blocks.append(Block(
@@ -312,44 +317,47 @@ private extension Toml.Annotated {
               key: [key], valueText: valueToken)
     }
 
-    /// Append `key = token` after `body`'s last entry — BEFORE its trailing
-    /// trivia, so a blank-line separator stays put — inheriting the last
-    /// sibling's indent and line terminator (an empty body uses no indent
-    /// and `fallbackTerminator`, the block header's).
-    static func appending(_ body: Body, key: String, token: String,
-                          fallbackTerminator: String) -> Body {
-        var b = body
-        let indent: String
-        let newline: String
-        if let sib = b.entries.last {
-            indent = String(String.UnicodeScalarView(
-                Array(sib.raw.unicodeScalars).prefix { $0 == " " || $0 == "\t" }))
-            newline = sib.raw.hasSuffix("\r\n") ? "\r\n" : "\n"
-            if sib.raw.unicodeScalars.last != "\n" {
-                // An unterminated final sibling (EOF) gets a terminator so the
-                // new entry starts on its own line. Scalar-level check: "\r\n"
-                // folds into ONE Character, so hasSuffix("\n") would treat a
-                // CRLF sibling as unterminated and append a spurious blank.
-                b.entries[b.entries.count - 1].raw += newline
-            }
-        } else {
-            indent = ""
-            newline = fallbackTerminator
+    /// Append `key = token` after `block`'s last entry — BEFORE its trailing
+    /// trivia, so a blank-line separator stays put — inheriting the indent of
+    /// that sibling (none in an empty body) and the terminator of the line
+    /// above, which is the sibling or the header.
+    func appending(key: String, token: String, to block: Block) -> Block {
+        var b = block
+        let above = b.body.entries.last?.raw ?? b.headerRaw
+        let newline = Self.terminator(of: above) ?? lastTerminator
+        if Self.terminator(of: above) == nil {
+            if b.body.entries.isEmpty { b.headerRaw += newline }
+            else { b.body.entries[b.body.entries.count - 1].raw += newline }
         }
-        b.entries.append(makeEntry(key: key, valueToken: token,
-                                   indent: indent, newline: newline))
+        let indent = b.body.entries.isEmpty ? "" : String(String.UnicodeScalarView(
+            above.unicodeScalars.prefix { $0 == " " || $0 == "\t" }))
+        b.body.entries.append(Self.makeEntry(key: key, valueToken: token,
+                                             indent: indent, newline: newline))
         return b
     }
 
-    static func terminator(of headerRaw: String) -> String {
-        headerRaw.hasSuffix("\r\n") ? "\r\n" : "\n"
+    /// The terminator of the document's last terminated line, for giving to an
+    /// unterminated line after it; `"\n"` when no line has one.
+    var lastTerminator: String {
+        let scalars = render().unicodeScalars
+        guard let lf = scalars.lastIndex(of: "\n") else { return "\n" }
+        return scalars[..<lf].last == "\r" ? "\r\n" : "\n"
+    }
+
+    /// The terminator `raw` ends in, or nil. The "\n" check is scalar-level
+    /// because "\r\n" folds into ONE Character, so `hasSuffix("\n")` would
+    /// treat a CRLF line as unterminated.
+    static func terminator(of raw: String) -> String? {
+        guard raw.unicodeScalars.last == "\n" else { return nil }
+        return raw.hasSuffix("\r\n") ? "\r\n" : "\n"
     }
 
     /// Whether appending `key = …` into the body at `basePath` would render
     /// invalid TOML: a dotted sibling (`key.x = …` makes `key` a dotted-key
     /// table), or a sub-block at `basePath.key` or deeper among `subBlocks`.
-    /// Pass the element's OWNED slice for an AoT element (a sub-header binds
-    /// to its most recent element), or all blocks for a std table.
+    /// Pass the blocks that can bind to the element for an AoT element (a
+    /// sub-header binds to its most recent element), or all blocks for a std
+    /// table.
     static func appendCollides(key: String, body: Body, basePath: [String],
                                subBlocks: ArraySlice<Block>) -> Bool {
         if body.entries.contains(where: { $0.key.first == key }) { return true }
@@ -381,5 +389,14 @@ private extension Toml.Annotated {
         }
         if keyDefines([], root) { return true }
         return blocks.contains { keyDefines($0.path, $0.body) }
+    }
+}
+
+private extension Toml.Annotated.Block {
+    /// Add `newline` to the end of the block, wherever its last line is held.
+    mutating func terminateLastLine(with newline: String) {
+        if !body.trailing.isEmpty { body.trailing += newline }
+        else if !body.entries.isEmpty { body.entries[body.entries.count - 1].raw += newline }
+        else { headerRaw += newline }
     }
 }

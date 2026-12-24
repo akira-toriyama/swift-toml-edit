@@ -89,6 +89,37 @@ import Foundation
         #expect(doc.reorderingArrayOfTables(at: ["nope"], [0, 1]).render() == src)  // no such AoT
     }
 
+    @Test func reorderTerminatesAnUnterminatedLastLineThatMovesUp() throws {
+        // The element that lands last keeps the terminator it already had.
+        for (src, expected) in [
+            ("[[a]]\nx = 1\n[[a]]\nx = 2",
+             "[[a]]\nx = 2\n[[a]]\nx = 1\n"),              // the last line is an entry
+            ("[[a]]\nx = 1\n[[a]]\nx = 2\n# end",
+             "[[a]]\nx = 2\n# end\n[[a]]\nx = 1\n"),       // a comment
+            ("[[a]]\nx = 1\n[[a]] # h",
+             "[[a]] # h\n[[a]]\nx = 1\n"),                 // a header
+            ("[[a]]\nx = 1\n[[a]]\nx = 2\n[a.b]\ny = 3",
+             "[[a]]\nx = 2\n[a.b]\ny = 3\n[[a]]\nx = 1\n"), // in an owned sub-table
+            ("[[a]]\r\nx = 1\r\n[[a]]\r\nx = 2",
+             "[[a]]\r\nx = 2\r\n[[a]]\r\nx = 1\r\n"),
+            ("[[a]]\r\nx = 1\r\n[[a]]\r\nx = 2\r\n# end",
+             "[[a]]\r\nx = 2\r\n# end\r\n[[a]]\r\nx = 1\r\n"),
+        ] {
+            let doc = try Toml.Annotated(parsing: src)
+            let moved = doc.reorderingArrayOfTables(at: ["a"], [1, 0])
+            #expect(moved.render() == expected)
+            #expect(try Toml.Annotated(parsing: expected).typedTree() == moved.typedTree())
+            #expect(doc.reorderingArrayOfTables(at: ["a"], [0, 1]).render() == src)
+        }
+    }
+
+    @Test func reorderLeavesAnUnterminatedLastLineThatStaysLast() throws {
+        let src = "[[a]]\nx = 1\n[[a]]\nx = 2\n[z]\nend = 1"
+        let doc = try Toml.Annotated(parsing: src)
+        #expect(doc.reorderingArrayOfTables(at: ["a"], [1, 0]).render()
+                == "[[a]]\nx = 2\n[[a]]\nx = 1\n[z]\nend = 1")
+    }
+
     @Test func reorderPreservesSurroundingBlocks() throws {
         let src = """
         [top]
@@ -265,6 +296,23 @@ import Foundation
         #expect(out == "[[r]]\nx = 1\nlabel = \"z\"\n")
     }
 
+    @Test func upsertTerminatesAnUnterminatedHeader() throws {
+        for (src, expected) in [
+            ("[[a]]",               "[[a]]\nk = 1\n"),
+            ("[[a]] # c",           "[[a]] # c\nk = 1\n"),
+            ("x = 1\r\n[[a]]",      "x = 1\r\n[[a]]\r\nk = 1\r\n"),
+            ("x = 1\r\n[[a]] # c",  "x = 1\r\n[[a]] # c\r\nk = 1\r\n"),
+            // An unterminated sibling follows the line above it as well.
+            ("[[a]]\r\nx = 1",      "[[a]]\r\nx = 1\r\nk = 1\r\n"),
+        ] {
+            let doc = try Toml.Annotated(parsing: src)
+            let edited = doc.upsertingValue(.int(1), inArrayOfTablesElement: ["a"],
+                                            ordinal: 0, forKey: "k")
+            #expect(edited.render() == expected)
+            #expect(try Toml.Annotated(parsing: expected) == edited)
+        }
+    }
+
     @Test func upsertAppendKeepsCRLFWithoutBlankLine() throws {
         // "\r\n" folds into ONE Character in Swift: a Character-level
         // missing-terminator check would give a CRLF sibling a spurious
@@ -291,6 +339,34 @@ import Foundation
         let doc = try Toml.Annotated(parsing: src)
         #expect(doc.upsertingValue(.int(9), inArrayOfTablesElement: ["r"],
                                    ordinal: 0, forKey: "sub").render() == src)
+    }
+
+    @Test func upsertRefusesSubBlockCollisionPastAnUnrelatedBlock() throws {
+        // `[r.sub]` still binds to the element: `[z]` does not end it.
+        for src in [
+            "[[r]]\na = 1\n[z]\n[r.sub]\n",
+            "[[r]]\na = 1\n[z]\n[[r.sub.deep]]\n",
+        ] {
+            let doc = try Toml.Annotated(parsing: src)
+            #expect(doc.upsertingValue(.int(9), inArrayOfTablesElement: ["r"],
+                                       ordinal: 0, forKey: "sub").render() == src)
+        }
+    }
+
+    @Test func upsertIgnoresSubBlocksOfLaterElements() throws {
+        for (src, path, expected) in [
+            ("[[r]]\na = 1\n[[r]]\n[r.sub]\n", ["r"],
+             "[[r]]\na = 1\nsub = 9\n[[r]]\n[r.sub]\n"),
+            // A new `[[p]]` ends the `[[p.r]]` elements of the one before.
+            ("[[p]]\n[[p.r]]\na = 1\n[[p]]\n[p.r.sub]\n", ["p", "r"],
+             "[[p]]\n[[p.r]]\na = 1\nsub = 9\n[[p]]\n[p.r.sub]\n"),
+        ] {
+            let edited = try Toml.Annotated(parsing: src)
+                .upsertingValue(.int(9), inArrayOfTablesElement: path,
+                                ordinal: 0, forKey: "sub")
+            #expect(edited.render() == expected)
+            #expect(try Toml.Annotated(parsing: expected).typedTree() == edited.typedTree())
+        }
     }
 
     @Test func upsertOrdinalMissIsNoOp() throws {
@@ -446,6 +522,25 @@ import Foundation
         #expect(out == "[desktop.2]\ntype = \"isolate\"\nmatch = \"app~=Chrome\"\n")
     }
 
+    @Test func setValueTerminatesAnUnterminatedHeader() throws {
+        for (src, expected) in [
+            ("[a]",                 "[a]\nk = 1\n"),
+            ("[a] # c",             "[a] # c\nk = 1\n"),
+            ("x = 1\r\n[a]",        "x = 1\r\n[a]\r\nk = 1\r\n"),
+            ("x = 1\r\n[a] # c",    "x = 1\r\n[a] # c\r\nk = 1\r\n"),
+            // The new entry goes above the comment, which stays unterminated.
+            ("[a]\n# end",          "[a]\nk = 1\n# end"),
+        ] {
+            let doc = try Toml.Annotated(parsing: src)
+            let edited = doc.settingValue(.int(1), atTable: ["a"], forKey: "k")
+            #expect(edited.render() == expected)
+            #expect(try Toml.Annotated(parsing: expected) == edited)
+        }
+        let array = try Toml.Annotated(parsing: "[a]")
+            .settingArrayValue([.int(1)], atTable: ["a"], forKey: "k")
+        #expect(array.render() == "[a]\nk = [1]\n")
+    }
+
     @Test func setValueCreatesTableAtEnd() throws {
         let src = "x = 1\n"
         let doc = try Toml.Annotated(parsing: src)
@@ -454,6 +549,13 @@ import Foundation
         let doc2 = try Toml.Annotated(parsing: out)
         #expect(doc2.blocks.last?.body.entry(forKey: "on")?.value == .bool(true))
         #expect(doc2.render() == out)
+    }
+
+    @Test func setValueCreateThenAppendAddsNoBlankLine() throws {
+        let edited = try Toml.Annotated(parsing: "[a]\nx = 1")
+            .settingValue(.int(1), atTable: ["b"], forKey: "k")
+            .settingValue(.int(2), atTable: ["a"], forKey: "k")
+        #expect(edited.render() == "[a]\nx = 1\nk = 2\n\n[b]\nk = 1\n")
     }
 
     @Test func setValueEmptyPathIsNoOp() throws {
