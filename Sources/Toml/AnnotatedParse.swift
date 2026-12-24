@@ -235,10 +235,9 @@ extension Toml {
     /// (`Annotated.Entry.value`). Routes through `parseFlat` so it can never
     /// drift from the lossy grammar; nil for spellings outside it.
     static func decodeScalar(_ text: String) -> Toml.Value? {
-        // The tiler hands multi-line string spellings to `valueText`, and the
-        // naive quote model would close a triple quote early and fabricate a
-        // plausible fragment (`"""` reads as the string `"`) instead of
-        // failing — so reject up front, as the strict fold does (t-fjr0).
+        // `parseFlat` reads the lines of a multi-line string as lines of their
+        // own, and one of them can spell `__v__ = …`. Reject a triple quote
+        // up front, as the strict fold does (t-fjr0).
         if containsMultilineStringSpelling(text) { return nil }
         return Toml.parseFlat("__v__ = \(text)").tables[""]?["__v__"]
     }

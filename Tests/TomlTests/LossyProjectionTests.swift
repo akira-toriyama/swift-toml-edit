@@ -287,7 +287,7 @@ import Foundation
     #"{a = "p" b = "q"}"#,
     "[\n  \"a\",\n  \"b\"  # no comma\n  \"c\",\n]",
     #""a\""#,             // the last quote is escaped: the string never closes
-    #""""a""""#,          // out of the grammar: `""` closes, then more follows
+    #""""a""""#,          // out of the grammar: a multi-line string
 ])
 func stringMustCloseAtTheEndOfItsValue(_ value: String) {
     let source = "before = 1\nx = \(value)\nafter = 2\n"
