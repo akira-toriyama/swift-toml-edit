@@ -12,7 +12,7 @@ name: swift-latest
 
 on:
   push:
-    branches: [main]
+    branches: [main, wo/swift-latest-scope-base]
   pull_request:
 
 concurrency:
@@ -25,4 +25,4 @@ permissions:
 
 jobs:
   swift-latest:
-    uses: akira-toriyama/.github/.github/workflows/swift-latest.yml@v2
+    uses: akira-toriyama/.github/.github/workflows/swift-latest.yml@2d392b888933a4237c4271fcea6354566d638f09
