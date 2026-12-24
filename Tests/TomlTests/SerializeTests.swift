@@ -109,3 +109,7 @@ import Foundation
         }
     }
 }
+
+@Test func throwawayBitingSeparator() throws {
+    #expect(try Toml.TypedValue.table([(key: "x", value: .integer(1))]).serializeDocument() == "x=1\n")
+}
