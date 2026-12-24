@@ -551,6 +551,13 @@ import Foundation
         #expect(doc2.render() == out)
     }
 
+    @Test func setValueCreateThenAppendAddsNoBlankLine() throws {
+        let edited = try Toml.Annotated(parsing: "[a]\nx = 1")
+            .settingValue(.int(1), atTable: ["b"], forKey: "k")
+            .settingValue(.int(2), atTable: ["a"], forKey: "k")
+        #expect(edited.render() == "[a]\nx = 1\nk = 2\n\n[b]\nk = 1\n")
+    }
+
     @Test func setValueEmptyPathIsNoOp() throws {
         let src = "x = 1\n"
         let doc = try Toml.Annotated(parsing: src)

@@ -258,7 +258,7 @@ private extension Toml.Annotated {
             // Scalar-level check: a CRLF end folds into one Character, so
             // hasSuffix("\n") would misfire and add a stray LF.
             if copy.blocks.isEmpty { copy.root.trailing += "\n" }
-            else { copy.blocks[copy.blocks.count - 1].body.trailing += "\n" }
+            else { copy.blocks[copy.blocks.count - 1].terminateLastLine(with: "\n") }
         }
         let header = "[" + path.map(Toml.encodeKey).joined(separator: ".") + "]\n"
         copy.blocks.append(Block(
