@@ -148,11 +148,10 @@ public enum Toml {
                 continue
             }
 
-            guard let eq = firstTopLevelEquals(line) else { continue }
-            let key = String(line[..<eq]).trimmingCharacters(in: .whitespaces)
-            var rhs = String(line[line.index(after: eq)...])
-                .trimmingCharacters(in: .whitespacesAndNewlines)
-            rhs = completeMultilineArray(rhs, lines, &i)
+            guard let pair = splitAtEquals(line) else { continue }
+            let key = pair.key.trimmingCharacters(in: .whitespaces)
+            let rhs = completeMultilineArray(
+                pair.value.trimmingCharacters(in: .whitespacesAndNewlines), lines, &i)
             guard !key.isEmpty, !rhs.isEmpty,
                   let value = try? parseValue(rhs, lineNo: 0) else { continue }
 
@@ -184,35 +183,39 @@ public enum Toml {
 
     // MARK: - Shared scalar / line helpers
 
-    /// Strip an unquoted `#` comment to end of line. Quote-aware, and an
-    /// escaped `\"` inside a BASIC string does not close it — otherwise the
-    /// `#` after `"a \" b"` would be swallowed as string interior and the
-    /// whole binding lost. Escape tracking is gated on the active quote being
-    /// `"` because a literal `'…'` string processes no escapes.
-    private static func stripComment(_ s: String) -> String {
-        var inStr = false
-        var quote: Character = "\""
-        var escaped = false
-        var out = ""
-        for c in s {
-            if inStr {
-                if escaped {
-                    escaped = false
-                } else if c == "\\" && quote == "\"" {
-                    escaped = true
-                } else if c == quote {
-                    inStr = false
-                }
-                out.append(c)
-            } else if c == "\"" || c == "'" {
-                inStr = true; quote = c; out.append(c)
-            } else if c == "#" {
-                break
-            } else {
-                out.append(c)
+    /// Tells code from string content, one scalar at a time, for the scans
+    /// below. Its quote model is the projection's own: a `"""` is an empty
+    /// string and then an opening quote. `lexScanQuoted` reads it as one
+    /// delimiter, and the strict fold rejects such a value because the two
+    /// disagree (see ParseWithSpans.swift), so do not merge them.
+    ///
+    /// It works on scalars, NOT on `Character`s: a quote or a `\` joins with a
+    /// combining mark after it, or a prepending mark before it, into one
+    /// `Character` that equals neither, and the scan would miss the delimiter.
+    private struct QuoteState {
+        /// The delimiter of the string the scan is in; nil in code.
+        private var quote: Unicode.Scalar?
+        private var escaped = false
+
+        /// Take the next scalar and say whether it is code. A string's
+        /// delimiters are not. Only a basic string has escapes, so the `\"` in
+        /// `"a \" b"` does not close it, while a `\` in `'…'` is content.
+        mutating func isCode(_ c: Unicode.Scalar) -> Bool {
+            guard let open = quote else {
+                if c == "\"" || c == "'" { quote = c }
+                return quote == nil
             }
+            if escaped { escaped = false }
+            else if c == "\\" && open == "\"" { escaped = true }
+            else if c == open { quote = nil }
+            return false
         }
-        return out
+    }
+
+    /// Strip an unquoted `#` comment to end of line.
+    private static func stripComment(_ s: String) -> String {
+        var quotes = QuoteState()
+        return String(s.unicodeScalars.prefix { !(quotes.isCode($0) && $0 == "#") })
     }
 
     /// Pull following physical lines into an array value until its brackets
@@ -222,7 +225,7 @@ public enum Toml {
     private static func completeMultilineArray(_ rhs: String,
                                                _ lines: [String],
                                                _ i: inout Int) -> String {
-        guard rhs.hasPrefix("[") else { return rhs }
+        guard rhs.unicodeScalars.first == "[" else { return rhs }
         var acc = rhs
         while bracketDepth(acc) > 0 && i < lines.count {
             let cont = stripComment(lines[i])
@@ -234,83 +237,56 @@ public enum Toml {
         return acc
     }
 
-    /// Net bracket/brace depth, quote-aware (brackets inside `"…"`/`'…'`
-    /// don't count, and an escaped `\"` doesn't close a basic string).
+    /// Net bracket/brace depth. Brackets inside a string don't count.
     private static func bracketDepth(_ s: String) -> Int {
+        var quotes = QuoteState()
         var depth = 0
-        var inStr = false
-        var quote: Character = "\""
-        var escaped = false
-        for c in s {
-            if inStr {
-                if escaped { escaped = false }
-                else if c == "\\" && quote == "\"" { escaped = true }
-                else if c == quote { inStr = false }
-            } else if c == "\"" || c == "'" {
-                inStr = true; quote = c
-            } else if c == "[" || c == "{" {
-                depth += 1
-            } else if c == "]" || c == "}" {
-                depth -= 1
-            }
+        for c in s.unicodeScalars where quotes.isCode(c) {
+            if c == "[" || c == "{" { depth += 1 }
+            else if c == "]" || c == "}" { depth -= 1 }
         }
         return depth
     }
 
-    /// The key/value separator: the first `=` OUTSIDE a `"…"`/`'…'` string,
-    /// so an `=` inside a quoted key (`"a=b" = 1`) is not mistaken for it.
-    private static func firstTopLevelEquals(_ s: String) -> String.Index? {
-        var inStr = false
-        var quote: Character = "\""
-        var escaped = false
-        for idx in s.indices {
-            let c = s[idx]
-            if inStr {
-                if escaped { escaped = false }
-                else if c == "\\" && quote == "\"" { escaped = true }
-                else if c == quote { inStr = false }
-            } else if c == "\"" || c == "'" {
-                inStr = true; quote = c
-            } else if c == "=" {
-                return idx
-            }
-        }
-        return nil
+    /// Split `key = value` at the first `=` OUTSIDE a string, so an `=` inside
+    /// a quoted key (`"a=b" = 1`) is not mistaken for the separator. Nil when
+    /// there is none.
+    private static func splitAtEquals(_ s: String) -> (key: String, value: String)? {
+        var quotes = QuoteState()
+        let scalars = s.unicodeScalars
+        guard let eq = scalars.firstIndex(where: { quotes.isCode($0) && $0 == "=" })
+        else { return nil }
+        return (String(scalars[..<eq]), String(scalars[scalars.index(after: eq)...]))
     }
 
     private static func parseValue(_ raw: String, lineNo: Int) throws -> Value {
-        if raw.hasPrefix("\"") && raw.hasSuffix("\"") && isOneQuotedToken(raw) {
-            return .string(unescape(String(raw.dropFirst().dropLast())))
-        }
-        if raw.hasPrefix("'") && raw.hasSuffix("'") && isOneQuotedToken(raw) {
-            return .string(String(raw.dropFirst().dropLast()))
+        let first = raw.unicodeScalars.first, last = raw.unicodeScalars.last
+        let inner = String(raw.unicodeScalars.dropFirst().dropLast())
+        if first == "\"" || first == "'", isOneQuotedToken(raw) {
+            return .string(first == "\"" ? unescape(inner) : inner)
         }
         if raw == "true" { return .bool(true) }
         if raw == "false" { return .bool(false) }
-        if raw.hasPrefix("[") {
-            guard raw.hasSuffix("]") else {
+        if first == "[" {
+            guard last == "]" else {
                 throw ParseError(line: lineNo, message: "unterminated array")
             }
-            let inner = String(raw.dropFirst().dropLast())
-            let items = splitCommaSeparated(inner)
-            return .array(try items.map { try parseValue($0, lineNo: lineNo) })
+            return .array(try splitCommaSeparated(inner)
+                .map { try parseValue($0, lineNo: lineNo) })
         }
-        if raw.hasPrefix("{") {
-            guard raw.hasSuffix("}") else {
+        if first == "{" {
+            guard last == "}" else {
                 throw ParseError(line: lineNo, message: "unterminated inline table")
             }
-            let inner = String(raw.dropFirst().dropLast())
             var t: [String: Value] = [:]
             for entry in splitCommaSeparated(inner) {
-                guard let eq = firstTopLevelEquals(entry) else {
+                guard let pair = splitAtEquals(entry) else {
                     throw ParseError(line: lineNo,
                                      message: "inline table entry '\(entry)' missing '='")
                 }
-                let key = unquoteKey(String(entry[..<eq])
-                    .trimmingCharacters(in: .whitespaces))
-                let rhs = String(entry[entry.index(after: eq)...])
-                    .trimmingCharacters(in: .whitespaces)
-                t[key] = try parseValue(rhs, lineNo: lineNo)
+                let key = unquoteKey(pair.key.trimmingCharacters(in: .whitespaces))
+                t[key] = try parseValue(pair.value.trimmingCharacters(in: .whitespaces),
+                                        lineNo: lineNo)
             }
             return .table(t)
         }
@@ -332,39 +308,21 @@ public enum Toml {
         return closed && !multiline && next == a.count
     }
 
-    /// Comma-split an array / inline-table body, ignoring commas inside
-    /// `"…"`/`'…'` and inside nested `[…]`/`{…}`. Trailing/empty pieces
-    /// are dropped (so a trailing comma and empty `[]` both work).
+    /// Comma-split an array / inline-table body, ignoring commas inside a
+    /// string and inside nested `[…]`/`{…}`. Trailing/empty pieces are
+    /// dropped (so a trailing comma and empty `[]` both work).
     private static func splitCommaSeparated(_ raw: String) -> [String] {
-        var out: [String] = []
+        var quotes = QuoteState()
         var depth = 0
-        var inStr = false
-        var quote: Character = "\""
-        var escaped = false
-        var cur = ""
-        for c in raw {
-            if inStr {
-                cur.append(c)
-                if escaped { escaped = false }
-                else if c == "\\" && quote == "\"" { escaped = true }
-                else if c == quote { inStr = false }
-            } else if c == "\"" || c == "'" {
-                inStr = true; quote = c; cur.append(c)
-            } else if c == "[" || c == "{" {
-                depth += 1; cur.append(c)
-            } else if c == "]" || c == "}" {
-                depth -= 1; cur.append(c)
-            } else if c == "," && depth == 0 {
-                let t = cur.trimmingCharacters(in: .whitespaces)
-                if !t.isEmpty { out.append(t) }
-                cur = ""
-            } else {
-                cur.append(c)
+        return raw.unicodeScalars
+            .split { c in
+                guard quotes.isCode(c) else { return false }
+                if c == "[" || c == "{" { depth += 1 }
+                else if c == "]" || c == "}" { depth -= 1 }
+                return c == "," && depth == 0
             }
-        }
-        let t = cur.trimmingCharacters(in: .whitespaces)
-        if !t.isEmpty { out.append(t) }
-        return out
+            .map { String($0).trimmingCharacters(in: .whitespaces) }
+            .filter { !$0.isEmpty }
     }
 
     /// The LOSSY dotted-path finisher: split on top-level dots, keeping quoted
@@ -384,47 +342,28 @@ public enum Toml {
     /// (LossyProjectionTests.lossyKeyEscapesStayLiteral /
     /// ReviewFixesTests.dottedPathLookupDecodesKeyEscapes).
     static func scanDottedSegments(_ s: String) -> [String] {
-        var segs: [String] = []
-        var cur = ""
-        var inStr = false
-        var quote: Character = "\""
-        var escaped = false
-        for c in s {
-            if inStr {
-                cur.append(c)
-                if escaped { escaped = false }
-                else if c == "\\" && quote == "\"" { escaped = true }
-                else if c == quote { inStr = false }
-            } else if c == "\"" || c == "'" {
-                inStr = true; quote = c; cur.append(c)
-            } else if c == "." {
-                segs.append(cur); cur = ""
-            } else {
-                cur.append(c)
-            }
-        }
-        segs.append(cur)
-        return segs
+        var quotes = QuoteState()
+        return s.unicodeScalars
+            .split(omittingEmptySubsequences: false) { quotes.isCode($0) && $0 == "." }
+            .map { String($0) }
     }
 
     /// Strip a matching surrounding quote pair from a key; escapes inside
     /// stay literal (the lossy finisher — see `scanDottedSegments`).
     private static func unquoteKey(_ raw: String) -> String {
-        if raw.count >= 2 {
-            let f = raw.first!, l = raw.last!
-            if (f == "\"" && l == "\"") || (f == "'" && l == "'") {
-                return String(raw.dropFirst().dropLast())
-            }
-        }
-        return raw
+        let scalars = raw.unicodeScalars
+        guard scalars.count >= 2, let q = scalars.first, q == "\"" || q == "'",
+              scalars.last == q
+        else { return raw }
+        return String(scalars.dropFirst().dropLast())
     }
 
     /// Decode the four escapes in a double-quoted body; an unknown escape
     /// `\x` emits `x`. This is the union of what the consumers' former
     /// per-app parsers accepted, so no existing config changes meaning.
     private static func unescape(_ body: String) -> String {
-        var out = ""
-        var it = body.makeIterator()
+        var out = String.UnicodeScalarView()
+        var it = body.unicodeScalars.makeIterator()
         while let c = it.next() {
             if c == "\\", let n = it.next() {
                 switch n {
@@ -438,7 +377,7 @@ public enum Toml {
                 out.append(c)
             }
         }
-        return out
+        return String(out)
     }
 
     // MARK: - Nested write / array-of-tables drill (chord)

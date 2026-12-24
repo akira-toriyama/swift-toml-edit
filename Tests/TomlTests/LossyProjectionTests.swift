@@ -319,6 +319,50 @@ func quotesInsideOneStringStayContent(_ spelling: String, _ content: String) thr
     #expect(Toml.parseFlat(source) == Toml.Document(tables: ["": expected]))
 }
 
+// MARK: - Delimiters that join with a neighbour
+
+// A combining mark joins the scalar BEFORE it, and a prepending mark (U+0600)
+// the scalar AFTER it, into one Swift `Character`. A quote or a `\` is still a
+// delimiter then: a scan for the `Character` misses it, and valid TOML throws or
+// reads as a different string.
+@Test(arguments: [
+    ("\"x\u{0600}\"", "x\u{0600}"),              // the closing quote
+    ("\"\u{0301}x\"", "\u{0301}x"),              // the opening quote
+    ("\"\u{3099}x\"", "\u{3099}x"),              // the same with a lone Japanese voiced mark
+    ("'\u{0301}x\u{0600}'", "\u{0301}x\u{0600}"),
+    ("\"x\u{0600}\\\"y\"", "x\u{0600}\"y"),      // the `\` of an escape
+    ("\"\\\"\u{0301}y\"", "\"\u{0301}y"),        // the quote it escapes
+    ("\"\\t\u{0301}y\"", "\t\u{0301}y"),         // the letter it escapes
+    ("\"x\u{0600}\\\\\"", "x\u{0600}\\"),        // a `\\` before the closing quote
+])
+func joinedDelimitersStillDelimit(_ spelling: String, _ content: String) throws {
+    let source = """
+    x = \(spelling)  #\u{0301} a comment, whose `#` joins too
+    xs = [\(spelling), \(spelling)]
+    t = {k = \(spelling)}
+    after = 1
+    """
+    let expected: [String: Toml.Value] = [
+        "x": .string(content),
+        "xs": .array([.string(content), .string(content)]),
+        "t": .table(["k": .string(content)]),
+        "after": .int(1),
+    ]
+    #expect(try Toml.parse(source) == expected)
+    #expect(Toml.parseFlat(source) == Toml.Document(tables: ["": expected]))
+    #expect(try Toml.Annotated(parsing: "x = \(spelling)").typedTree()
+            == .table([(key: "x", value: .string(content))]))
+}
+
+@Test func joinedDelimitersInKeys() throws {
+    let key = "\u{0301}a.b=\u{0600}"
+    let source = "[t.\"\(key)\"]\n\"\(key)\".c = {\"\(key)\" = 1}\n"
+    let inner: Toml.Value = .table([key: .table(["c": .table([key: .int(1)])])])
+    #expect(try Toml.parse(source) == ["t": .table([key: inner])])
+    #expect(Toml.parseFlat(source).tables["t.\"\(key)\""]
+            == ["\"\(key)\".c": .table([key: .int(1)])])
+}
+
 // MARK: - CRLF line endings (parseFlat)
 
 // A Swift `Character` folds "\r\n" into ONE grapheme, so a Character-based
