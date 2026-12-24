@@ -27,7 +27,7 @@ public extension Toml {
         public var line: Int
         public var column: Int?
         public init(line: Int, column: Int? = nil) {
-            self.line = line
+            self.line = max(1, line)
             self.column = column
         }
     }
