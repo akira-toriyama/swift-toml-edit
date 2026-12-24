@@ -385,94 +385,49 @@ public enum Toml {
     // Internal (not private): the WRITERS of the strict nested tree —
     // `parseWithSpans`'s DOM fold (and therefore `parse`) builds through
     // them. Do not fork them: the tree semantics `parse` promises live here.
-    // All of them drill into an array-of-tables' LAST element on the way
-    // (TOML 1.0: `[aot.sub]` and `[[aot.sub]]` bind to the most recent
-    // element); overwriting the AoT node with a fresh table would drop the
-    // array and every field already written to that element.
 
+    /// Set the value at `path`.
     static func write(_ table: inout [String: Value],
                       path: [String], value: Value) {
-        guard !path.isEmpty else { return }
-        if path.count == 1 { table[path[0]] = value; return }
-        if case .arrayOfTables(var rows) = table[path[0]], !rows.isEmpty {
-            var last = rows[rows.count - 1]
-            write(&last.fields, path: Array(path.dropFirst()), value: value)
-            rows[rows.count - 1] = last
-            table[path[0]] = .arrayOfTables(rows)
-            return
-        }
-        var inner: [String: Value]
-        if case .table(let t) = table[path[0]] { inner = t } else { inner = [:] }
-        write(&inner, path: Array(path.dropFirst()), value: value)
-        table[path[0]] = .table(inner)
+        guard let key = path.last else { return }
+        updateTable(at: path.dropLast(), in: &table) { $0[key] = value }
     }
 
-    /// Open `[path]`. A table already there keeps its contents, and an
-    /// array-of-tables stands for its last row; anything else becomes an empty
-    /// table. That is the tree `write` leaves for a key under the header, minus
+    /// Open `[path]`: the tree `write` leaves for a key under the header, minus
     /// the key, so a header without keys is not lost.
     static func openTable(_ table: inout [String: Value], path: [String]) {
-        guard let head = path.first else { return }
-        let rest = Array(path.dropFirst())
-        if case .arrayOfTables(var rows) = table[head], !rows.isEmpty {
-            openTable(&rows[rows.count - 1].fields, path: rest)
-            table[head] = .arrayOfTables(rows)
-            return
-        }
-        var inner: [String: Value]
-        if case .table(let t) = table[head] { inner = t } else { inner = [:] }
-        openTable(&inner, path: rest)
-        table[head] = .table(inner)
+        updateTable(at: path[...], in: &table) { _ in }
     }
 
+    /// Append an empty row to the array-of-tables at `path`, starting one if
+    /// anything else is there.
     static func appendArrayOfTablesRow(_ table: inout [String: Value],
                                        path: [String], span: SourceSpan) {
-        guard !path.isEmpty else { return }
-        if path.count == 1 {
-            var rows: [Row]
-            if case .arrayOfTables(let e) = table[path[0]] { rows = e } else { rows = [] }
-            rows.append(Row(span: span))
-            table[path[0]] = .arrayOfTables(rows)
-            return
+        guard let key = path.last else { return }
+        updateTable(at: path.dropLast(), in: &table) {
+            $0[key] = .arrayOfTables(($0[key]?.asArrayOfTables ?? []) + [Row(span: span)])
         }
-        if case .arrayOfTables(var rows) = table[path[0]], !rows.isEmpty {
-            var last = rows[rows.count - 1]
-            appendArrayOfTablesRow(&last.fields, path: Array(path.dropFirst()), span: span)
-            rows[rows.count - 1] = last
-            table[path[0]] = .arrayOfTables(rows)
-            return
-        }
-        var inner: [String: Value]
-        if case .table(let t) = table[path[0]] { inner = t } else { inner = [:] }
-        appendArrayOfTablesRow(&inner, path: Array(path.dropFirst()), span: span)
-        table[path[0]] = .table(inner)
     }
 
-    static func writeIntoArrayOfTablesRow(
-        _ table: inout [String: Value], path: [String],
-        key: [String], value: Value
-    ) {
-        guard !path.isEmpty else { return }
-        if path.count == 1 {
-            guard case .arrayOfTables(var rows) = table[path[0]], !rows.isEmpty else { return }
-            var row = rows[rows.count - 1]
-            write(&row.fields, path: key, value: value)
-            rows[rows.count - 1] = row
-            table[path[0]] = .arrayOfTables(rows)
-            return
+    /// Follow `path` down from `table` and let `body` change the table it ends
+    /// at. A table on the way keeps its contents, and an array-of-tables stands
+    /// for its LAST row (TOML 1.0: `[aot.sub]` and `[[aot.sub]]` bind to the
+    /// most recent element); overwriting the AoT node with a fresh table would
+    /// drop the array and every field already written to that element. Anything
+    /// else on the way becomes an empty table.
+    private static func updateTable(at path: ArraySlice<String>,
+                                    in table: inout [String: Value],
+                                    _ body: (inout [String: Value]) -> Void) {
+        guard let head = path.first else { return body(&table) }
+        let rest = path.dropFirst()
+        if case .arrayOfTables(var rows) = table[head], !rows.isEmpty {
+            updateTable(at: rest, in: &rows[rows.count - 1].fields, body)
+            table[head] = .arrayOfTables(rows)
+        } else {
+            var inner = table[head]?.asTable ?? [:]
+            updateTable(at: rest, in: &inner, body)
+            table[head] = .table(inner)
         }
-        if case .arrayOfTables(var rows) = table[path[0]], !rows.isEmpty {
-            var last = rows[rows.count - 1]
-            writeIntoArrayOfTablesRow(&last.fields, path: Array(path.dropFirst()),
-                                      key: key, value: value)
-            rows[rows.count - 1] = last
-            table[path[0]] = .arrayOfTables(rows)
-            return
-        }
-        guard case .table(var inner) = table[path[0]] else { return }
-        writeIntoArrayOfTablesRow(&inner, path: Array(path.dropFirst()),
-                                  key: key, value: value)
-        table[path[0]] = .table(inner)
     }
 }
 

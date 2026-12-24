@@ -188,14 +188,11 @@ public extension Toml.Annotated {
     /// reorder / delete moves, so nested tables stay bound to their element.
     func blockRangesOfArrayOfTables(at path: [String]) -> [Range<Int>] {
         let starts = blockIndices(ofArrayOfTablesAt: path)
-        func isDescendant(_ b: Block) -> Bool {
-            b.path.count > path.count && Array(b.path.prefix(path.count)) == path
-        }
         var ranges: [Range<Int>] = []
         for (k, s) in starts.enumerated() {
             let hardEnd = (k + 1 < starts.count) ? starts[k + 1] : blocks.count
             var e = s + 1
-            while e < hardEnd && isDescendant(blocks[e]) { e += 1 }
+            while e < hardEnd && blocks[e].isDescendant(of: path) { e += 1 }
             ranges.append(s..<e)
         }
         return ranges
@@ -215,9 +212,7 @@ public extension Toml.Annotated {
     internal func arrayOfTablesOwnershipIsContiguous(at path: [String]) -> Bool {
         let ranges = blockRangesOfArrayOfTables(at: path)
         guard !ranges.isEmpty else { return true }
-        for i in blocks.indices
-        where blocks[i].path.count > path.count
-            && Array(blocks[i].path.prefix(path.count)) == path {
+        for i in blocks.indices where blocks[i].isDescendant(of: path) {
             if !ranges.contains(where: { $0.contains(i) }) { return false }
         }
         return true
@@ -361,11 +356,8 @@ private extension Toml.Annotated {
     static func appendCollides(key: String, body: Body, basePath: [String],
                                subBlocks: ArraySlice<Block>) -> Bool {
         if body.entries.contains(where: { $0.key.first == key }) { return true }
-        return subBlocks.contains {
-            $0.path.count > basePath.count
-                && Array($0.path.prefix(basePath.count)) == basePath
-                && $0.path[basePath.count] == key
-        }
+        let child = basePath + [key]
+        return subBlocks.contains { $0.path.starts(with: child) }
     }
 
     /// Whether creating a `[path]` header would render invalid TOML, or valid
@@ -378,13 +370,10 @@ private extension Toml.Annotated {
     ///     after `base` makes that node a scalar / inline table / dotted-key
     ///     table — all closed to headers.
     static func headerCollides(path p: [String], root: Body, blocks: [Block]) -> Bool {
-        if blocks.contains(where: {
-            $0.kind == .arrayElement && $0.path.count <= p.count
-                && Array(p.prefix($0.path.count)) == $0.path
-        }) { return true }
+        if blocks.contains(where: { $0.kind == .arrayElement && p.starts(with: $0.path) })
+        { return true }
         func keyDefines(_ base: [String], _ body: Body) -> Bool {
-            guard p.count > base.count, Array(p.prefix(base.count)) == base
-            else { return false }
+            guard p.count > base.count, p.starts(with: base) else { return false }
             return body.entries.contains { $0.key.first == p[base.count] }
         }
         if keyDefines([], root) { return true }
@@ -393,6 +382,11 @@ private extension Toml.Annotated {
 }
 
 private extension Toml.Annotated.Block {
+    /// Whether the header is strictly below `path`.
+    func isDescendant(of path: [String]) -> Bool {
+        self.path.count > path.count && self.path.starts(with: path)
+    }
+
     /// Add `newline` to the end of the block, wherever its last line is held.
     mutating func terminateLastLine(with newline: String) {
         if !body.trailing.isEmpty { body.trailing += newline }

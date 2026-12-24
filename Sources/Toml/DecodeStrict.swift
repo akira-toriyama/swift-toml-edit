@@ -278,7 +278,7 @@ struct StrictParser {
                 else         { segs.append(try decodeLiteral(body, multiline: false)) }
             } else {
                 var bare = String.UnicodeScalarView()
-                while let d = peek(), isBareKeyChar(d) { bare.append(d); i += 1 }
+                while let d = peek(), Toml.isBareKeyScalar(d) { bare.append(d); i += 1 }
                 let s = String(bare)
                 guard !s.isEmpty else { throw err("invalid key character") }
                 segs.append(s)
@@ -530,10 +530,6 @@ struct StrictParser {
 
     // MARK: scalar predicates
 
-    func isBareKeyChar(_ s: Unicode.Scalar) -> Bool {
-        (s >= "A" && s <= "Z") || (s >= "a" && s <= "z") || (s >= "0" && s <= "9")
-            || s == "_" || s == "-"
-    }
     func isNumberChar(_ s: Unicode.Scalar) -> Bool {
         (s >= "0" && s <= "9") || (s >= "a" && s <= "z") || (s >= "A" && s <= "Z")
             || s == "_" || s == "." || s == "+" || s == "-"

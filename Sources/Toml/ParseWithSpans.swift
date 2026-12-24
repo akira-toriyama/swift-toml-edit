@@ -1,12 +1,11 @@
 // parseWithSpans — the ONE strict engine of the lossy projection: tile the
 // document with `Annotated(parsing:)` and FOLD the DOM into the nested
 // `[String: Value]` tree through the shared write helpers (`write` /
-// `openTable` / `appendArrayOfTablesRow` / `writeIntoArrayOfTablesRow`),
-// recording each entry's / header's line+column on the way. `Toml.parse`
-// returns this fold's `.tree`. Because rendering an unedited DOM is
-// byte-identical to the source, each node's line is derived exactly by
-// counting the newlines of the raw spans walked so far — no coordinates are
-// stored in the DOM, because an edit would stale them.
+// `openTable` / `appendArrayOfTablesRow`), recording each entry's / header's
+// line+column on the way. `Toml.parse` returns this fold's `.tree`. Because
+// rendering an unedited DOM is byte-identical to the source, each node's line
+// is derived exactly by counting the newlines of the raw spans walked so far —
+// no coordinates are stored in the DOM, because an edit would stale them.
 //
 // The fold preserves the LOSSY projection's semantics, not the strict
 // decoder's:
@@ -146,7 +145,7 @@ public extension Toml {
             return out
         }
 
-        func foldEntry(_ e: Annotated.Entry, blockPath: [String], inAoT: Bool) throws {
+        func foldEntry(_ e: Annotated.Entry, blockPath: [String]) throws {
             advance(e.leading)
             let line = currentLine()
             let scalars = Array(e.raw.unicodeScalars)
@@ -188,12 +187,9 @@ public extension Toml {
                 throw ParseError(line: line, message: "unrecognised value '\(valueText)'")
             }
 
-            if inAoT {
-                writeIntoArrayOfTablesRow(&tree, path: blockPath, key: keyParts, value: value)
-            } else {
-                write(&tree, path: blockPath + keyParts, value: value)
-            }
-            entrySpans[attributedPath(blockPath + keyParts)] = EntrySpans(
+            let path = blockPath + keyParts
+            write(&tree, path: path, value: value)
+            entrySpans[attributedPath(path)] = EntrySpans(
                 key: SourceSpan(line: line, column: keyColumn),
                 value: SourceSpan(line: line, column: valueColumn)
             )
@@ -202,7 +198,7 @@ public extension Toml {
 
         advance(dom.leading)
         for e in dom.root.entries {
-            try foldEntry(e, blockPath: [], inAoT: false)
+            try foldEntry(e, blockPath: [])
         }
         advance(dom.root.trailing)
 
@@ -233,7 +229,7 @@ public extension Toml {
             advance(block.headerRaw)
 
             for e in block.body.entries {
-                try foldEntry(e, blockPath: path, inAoT: block.kind == .arrayElement)
+                try foldEntry(e, blockPath: path)
             }
             advance(block.body.trailing)
         }

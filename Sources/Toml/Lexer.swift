@@ -295,13 +295,15 @@ extension Toml {
             return q == "\"" ? try p.decodeBasic(body, multiline: false)
                              : try p.decodeLiteral(body, multiline: false)
         }
-        for c in s {
-            let ok = (c >= "A" && c <= "Z") || (c >= "a" && c <= "z")
-                || (c >= "0" && c <= "9") || c == "_" || c == "-"
-            guard ok else {
-                throw Toml.ParseError(line: line, message: "invalid character in bare key '\(Character(c))'")
-            }
+        if let c = s.first(where: { !isBareKeyScalar($0) }) {
+            throw Toml.ParseError(line: line, message: "invalid character in bare key '\(Character(c))'")
         }
         return String(String.UnicodeScalarView(s))
+    }
+
+    /// Whether a bare key may hold `c`: ASCII `[A-Za-z0-9_-]`.
+    static func isBareKeyScalar(_ c: Unicode.Scalar) -> Bool {
+        (c >= "A" && c <= "Z") || (c >= "a" && c <= "z") || (c >= "0" && c <= "9")
+            || c == "_" || c == "-"
     }
 }
