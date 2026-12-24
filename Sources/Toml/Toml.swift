@@ -279,10 +279,10 @@ public enum Toml {
     }
 
     private static func parseValue(_ raw: String, lineNo: Int) throws -> Value {
-        if raw.hasPrefix("\"") && raw.hasSuffix("\"") && raw.count >= 2 {
+        if raw.hasPrefix("\"") && raw.hasSuffix("\"") && isOneQuotedToken(raw) {
             return .string(unescape(String(raw.dropFirst().dropLast())))
         }
-        if raw.hasPrefix("'") && raw.hasSuffix("'") && raw.count >= 2 {
+        if raw.hasPrefix("'") && raw.hasSuffix("'") && isOneQuotedToken(raw) {
             return .string(String(raw.dropFirst().dropLast()))
         }
         if raw == "true" { return .bool(true) }
@@ -320,6 +320,16 @@ public enum Toml {
         if let i = Int64(raw) { return .int(i) }
         if let d = Double(raw) { return .double(d) }
         throw ParseError(line: lineNo, message: "unrecognised value '\(raw)'")
+    }
+
+    /// Whether the quote that opens `raw` closes at its last scalar. Without
+    /// this, two strings whose comma was forgotten (`"a" "b"`) read as ONE
+    /// string, a wrong value instead of an error. A triple-quoted spelling is
+    /// refused too: multi-line strings are outside this projection.
+    private static func isOneQuotedToken(_ raw: String) -> Bool {
+        let a = Array(raw.unicodeScalars)
+        let (next, closed, multiline) = lexScanQuoted(a, 0)
+        return closed && !multiline && next == a.count
     }
 
     /// Comma-split an array / inline-table body, ignoring commas inside

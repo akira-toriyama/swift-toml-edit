@@ -274,6 +274,51 @@ import Foundation
     #expect(doc.tables["a"]?["trail"]?.asStringArray == ["x", "y"])
 }
 
+// MARK: - One string is one quoted token
+
+// Two strings with the comma between them missing also start and end with a
+// quote. Reading them as ONE string hands the app a wrong value where it could
+// have reported a config mistake.
+@Test(arguments: [
+    #"["a" "b"]"#,
+    #""a" "b""#,
+    #"'a' + 'b'"#,
+    #"["a"], ["b"]"#,
+    #"{a = "p" b = "q"}"#,
+    "[\n  \"a\",\n  \"b\"  # no comma\n  \"c\",\n]",
+    #""a\""#,             // the last quote is escaped: the string never closes
+    #""""a""""#,          // out of the grammar: a multi-line string
+])
+func stringMustCloseAtTheEndOfItsValue(_ value: String) {
+    let source = "before = 1\nx = \(value)\nafter = 2\n"
+    #expect(throws: Toml.ParseError.self) { try Toml.parse(source) }
+    #expect(throws: Toml.ParseError.self) { try Toml.parseWithSpans(source) }
+    #expect(Toml.parseFlat(source)
+            == Toml.Document(tables: ["": ["before": .int(1), "after": .int(2)]]))
+}
+
+// The neighbours that ARE one string: a quote of the other kind, an escaped
+// quote or an escaped backslash before the closing quote, and no content.
+@Test(arguments: [
+    (#""it's 'a' 'b'""#, "it's 'a' 'b'"),
+    (#"'say "a" "b"'"#, #"say "a" "b""#),
+    (#""a\" \"b""#, #"a" "b"#),
+    (#""a\"""#, #"a""#),
+    (#""a\\""#, #"a\"#),
+    (#"'a\'"#, #"a\"#),
+    (#""""#, ""),
+    ("''", ""),
+])
+func quotesInsideOneStringStayContent(_ spelling: String, _ content: String) throws {
+    let source = "x = \(spelling)\nxs = [\(spelling), \(spelling)]\n"
+    let expected: [String: Toml.Value] = [
+        "x": .string(content),
+        "xs": .array([.string(content), .string(content)]),
+    ]
+    #expect(try Toml.parse(source) == expected)
+    #expect(Toml.parseFlat(source) == Toml.Document(tables: ["": expected]))
+}
+
 // MARK: - CRLF line endings (parseFlat)
 
 // A Swift `Character` folds "\r\n" into ONE grapheme, so a Character-based
