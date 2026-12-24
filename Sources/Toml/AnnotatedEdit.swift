@@ -129,18 +129,23 @@ public extension Toml.Annotated {
     /// sub-block the element owns (`[path.key]`).
     func upsertingValue(_ value: Toml.Value, inArrayOfTablesElement path: [String],
                         ordinal: Int, forKey key: String) -> Self {
-        let ranges = blockRangesOfArrayOfTables(at: path)
-        guard ranges.indices.contains(ordinal) else { return self }
-        let bi = ranges[ordinal].lowerBound
+        let heads = blockIndices(ofArrayOfTablesAt: path)
+        guard heads.indices.contains(ordinal) else { return self }
+        let bi = heads[ordinal]
         let token = Toml.encode(value)
         var copy = self
         if let ei = blocks[bi].body.entries.firstIndex(where: { $0.key == [key] }) {
             copy.blocks[bi].body.entries[ei] =
                 Self.settingRaw(blocks[bi].body.entries[ei], to: token)
         } else {
-            let owned = blocks[(bi + 1)..<ranges[ordinal].upperBound]
+            // Sub-tables bind to this element until the next element of `path`
+            // or of an array above it, even past an unrelated block — where
+            // `blockRangesOfArrayOfTables` stops.
+            let end = blocks[(bi + 1)...].firstIndex {
+                $0.kind == .arrayElement && path.starts(with: $0.path)
+            } ?? blocks.count
             guard !Self.appendCollides(key: key, body: blocks[bi].body,
-                                       basePath: path, subBlocks: owned)
+                                       basePath: path, subBlocks: blocks[(bi + 1)..<end])
             else { return self }
             copy.blocks[bi] = appending(key: key, token: token, to: blocks[bi])
         }
@@ -350,8 +355,9 @@ private extension Toml.Annotated {
     /// Whether appending `key = …` into the body at `basePath` would render
     /// invalid TOML: a dotted sibling (`key.x = …` makes `key` a dotted-key
     /// table), or a sub-block at `basePath.key` or deeper among `subBlocks`.
-    /// Pass the element's OWNED slice for an AoT element (a sub-header binds
-    /// to its most recent element), or all blocks for a std table.
+    /// Pass the blocks that can bind to the element for an AoT element (a
+    /// sub-header binds to its most recent element), or all blocks for a std
+    /// table.
     static func appendCollides(key: String, body: Body, basePath: [String],
                                subBlocks: ArraySlice<Block>) -> Bool {
         if body.entries.contains(where: { $0.key.first == key }) { return true }

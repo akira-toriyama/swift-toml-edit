@@ -341,6 +341,34 @@ import Foundation
                                    ordinal: 0, forKey: "sub").render() == src)
     }
 
+    @Test func upsertRefusesSubBlockCollisionPastAnUnrelatedBlock() throws {
+        // `[r.sub]` still binds to the element: `[z]` does not end it.
+        for src in [
+            "[[r]]\na = 1\n[z]\n[r.sub]\n",
+            "[[r]]\na = 1\n[z]\n[[r.sub.deep]]\n",
+        ] {
+            let doc = try Toml.Annotated(parsing: src)
+            #expect(doc.upsertingValue(.int(9), inArrayOfTablesElement: ["r"],
+                                       ordinal: 0, forKey: "sub").render() == src)
+        }
+    }
+
+    @Test func upsertIgnoresSubBlocksOfLaterElements() throws {
+        for (src, path, expected) in [
+            ("[[r]]\na = 1\n[[r]]\n[r.sub]\n", ["r"],
+             "[[r]]\na = 1\nsub = 9\n[[r]]\n[r.sub]\n"),
+            // A new `[[p]]` ends the `[[p.r]]` elements of the one before.
+            ("[[p]]\n[[p.r]]\na = 1\n[[p]]\n[p.r.sub]\n", ["p", "r"],
+             "[[p]]\n[[p.r]]\na = 1\nsub = 9\n[[p]]\n[p.r.sub]\n"),
+        ] {
+            let edited = try Toml.Annotated(parsing: src)
+                .upsertingValue(.int(9), inArrayOfTablesElement: path,
+                                ordinal: 0, forKey: "sub")
+            #expect(edited.render() == expected)
+            #expect(try Toml.Annotated(parsing: expected).typedTree() == edited.typedTree())
+        }
+    }
+
     @Test func upsertOrdinalMissIsNoOp() throws {
         let src = "[[r]]\nx = 1\n"
         let doc = try Toml.Annotated(parsing: src)
