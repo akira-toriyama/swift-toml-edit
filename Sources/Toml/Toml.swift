@@ -556,3 +556,5 @@ public extension Toml.Value {
         if case .arrayOfTables(let r) = self { return r }; return nil
     }
 }
+
+// canary, never merged
