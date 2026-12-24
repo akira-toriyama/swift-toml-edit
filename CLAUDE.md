@@ -74,3 +74,5 @@
   外部の `Toml` package を import している（切り替えは、計画した 1 回の波ではなく少しずつ入った。最終形は同じ）。sill の
   repo の中にあった `Toml` は削除された。今の状態は、ここではなく、各利用者の `Package.resolved` にある。アプリの書き戻しの
   UX（wand#130 など）は別の製品の作業で、まだこれから。
+
+<!-- canary, never merged -->
