@@ -118,18 +118,14 @@ import Foundation
     }
 
     // MARK: - F6 (lossy) — the key/value and inline-table `=` split must be
-    // quote-aware; a naive split on a quoted key CONTAINING `=` makes strict
-    // `parse` throw and `parseFlat` drop the whole binding.
+    // quote-aware; a naive split on a quoted key CONTAINING `=` makes `parse`
+    // throw.
 
     @Test func lossyQuotedKeyContainingEquals() throws {
         #expect(try Toml.parse(#""a=b" = 1"# + "\n")["a=b"]?.asInt == 1)
-        // The inline-table split is shared by `parse` and `parseFlat` via
-        // `parseValue`; the sibling `c = 2` is what a mis-split loses.
-        let strict = try #require(Toml.parse(#"m = { "a=b" = 1, c = 2 }"# + "\n")["m"]?.asTable)
-        #expect(strict["a=b"]?.asInt == 1)
-        #expect(strict["c"]?.asInt == 2)
-        let flat = try #require(Toml.parseFlat(#"m = { "a=b" = 1, c = 2 }"# + "\n").tables[""]?["m"]?.asTable)
-        #expect(flat["a=b"]?.asInt == 1)
-        #expect(flat["c"]?.asInt == 2)
+        // The sibling `c = 2` is what a mis-split inside the inline table loses.
+        let m = try #require(Toml.parse(#"m = { "a=b" = 1, c = 2 }"# + "\n")["m"]?.asTable)
+        #expect(m["a=b"]?.asInt == 1)
+        #expect(m["c"]?.asInt == 2)
     }
 }

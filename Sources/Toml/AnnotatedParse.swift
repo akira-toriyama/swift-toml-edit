@@ -2,10 +2,9 @@
 // preserving every byte. It tiles the source into trivia + content spans so
 // that `render()` concatenates back to the original (the round-trip invariant).
 //
-// STRICT (unlike the lenient lossy `parseFlat`): a malformed header / missing
-// `=` throws `Toml.ParseError`. The lenient "skip the bad line" behaviour the
-// daemon relies on lives in the LOSSY PROJECTION, not here — a format-preserving
-// editor must understand the whole document, not silently drop part of it.
+// STRICT: a malformed header / missing `=` throws `Toml.ParseError` — a
+// format-preserving editor must understand the whole document, not silently
+// drop part of it.
 //
 // Multi-line constructs (arrays, inline tables, multi-line basic / literal
 // strings) span physical lines: a value is consumed line-by-line until it
@@ -229,16 +228,5 @@ extension Toml {
 
     static func lexUnquoteKey(_ raw: String) -> String {
         Toml.decodeKeySegment(raw)
-    }
-
-    /// Decode a value's raw spelling into the lossy `Toml.Value` on demand
-    /// (`Annotated.Entry.value`). Routes through `parseFlat` so it can never
-    /// drift from the lossy grammar; nil for spellings outside it.
-    static func decodeScalar(_ text: String) -> Toml.Value? {
-        // `parseFlat` reads the lines of a multi-line string as lines of their
-        // own, and one of them can spell `__v__ = …`. Reject a triple quote
-        // up front, as the strict fold does (t-fjr0).
-        if containsMultilineStringSpelling(text) { return nil }
-        return Toml.parseFlat("__v__ = \(text)").tables[""]?["__v__"]
     }
 }

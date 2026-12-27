@@ -1,8 +1,8 @@
 // The strict TOML 1.0 value decoder: a recursive-descent parser over a value's
 // source scalars producing a `Toml.TypedValue`. It THROWS on every malformed
 // value the official toml-test `invalid/*` corpus expects to be rejected —
-// the lenient `decodeScalar` (which rides the family-subset `parseFlat`)
-// structurally cannot, which is why the two coexist.
+// the lossy value reader (`readValue`, a family subset with its own
+// leniency) structurally cannot, which is why the two coexist.
 //
 // It operates on the comment-stripped, trimmed value text the tiler captures
 // (`Toml.lexValueText`), so there are no `#` comments to handle here;

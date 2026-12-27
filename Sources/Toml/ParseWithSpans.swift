@@ -13,7 +13,7 @@
 //     (`splitDottedPath`), so quoted-key escapes stay LITERAL — the pinned
 //     consumer contract (`lossyKeyEscapesStayLiteral`) — NOT the DOM's
 //     escape-decoded `Entry.key` / `Block.path`;
-//   • values replay through the lossy scalar grammar (`decodeWholeScalar`),
+//   • values are read by the value reader (`readValue`, ValueReader.swift),
 //     so a datetime or a multi-line string throws `unrecognised value`;
 //   • duplicate keys last-write-win; redefinition is NOT policed (that is
 //     `typedTree()`'s job).
@@ -23,10 +23,11 @@
 //     a single-line string is split by the tiler into an unterminated string
 //     and throws — string interiors are never space-joined or rewritten;
 //   • any `"""`/`'''` SPELLING in a value throws, not just a real multi-line
-//     string: past a triple quote the naive quote model and `lexScanQuoted`
-//     disagree (quote runs ≥ 4, `#`-after-parity), so a lenient read would
-//     silently drop over-consumed lines. Rejecting is the only contract that
-//     cannot misparse;
+//     string;
+//   • a value is read whole or not at all: a string that runs into a line
+//     break throws, and so does an inline table with a line break of its
+//     own; no line of a value is dropped to make the rest read
+//     (LossyProjectionTests.valueBrokenAtALineBreakIsNotRead);
 //   • the tiler's strictness applies: a control char in a comment
 //     (`lexValidateComment`), a `[]` header and an invalid bare key
 //     (`lexDottedPathStrict`) throw.
@@ -168,23 +169,11 @@ public extension Toml {
             let keyText = String(String.UnicodeScalarView(scalars[0..<eq]))
             let keyParts = splitDottedPath(keyText.trimmingCharacters(in: .whitespaces))
 
-            // Triple-quoted spellings are rejected up front, before the replay
-            // can fabricate a fragment — see the file head.
-            var valueText = e.valueText
-            if containsMultilineStringSpelling(valueText) {
-                throw ParseError(line: line, message: "unrecognised value '\(valueText)'")
-            }
-            // Only a multi-line ARRAY may span physical lines. The test is
-            // "\n" ONLY: a LONE raw CR is not a line terminator — it flows to
-            // the decode, which tolerates it as the shared grammar always has.
-            if valueText.unicodeScalars.contains("\n") {
-                guard valueText.hasPrefix("[") else {
-                    throw ParseError(line: line, message: "unrecognised value '\(valueText)'")
-                }
-                valueText = try normalizedMultilineArrayValue(valueText, line: line)
-            }
-            guard let value = decodeWholeScalar(valueText) else {
-                throw ParseError(line: line, message: "unrecognised value '\(valueText)'")
+            let value: Value
+            do {
+                value = try readValue(e.valueText)
+            } catch {
+                throw ParseError(line: line, message: "unrecognised value '\(error.spelling)'")
             }
 
             let path = blockPath + keyParts
@@ -235,88 +224,5 @@ public extension Toml {
         }
 
         return SpannedTree(tree: tree, entrySpans: entrySpans, headerSpans: headerSpans)
-    }
-}
-
-// MARK: - Fold-internal value helpers
-
-extension Toml {
-
-    /// Whether a value spelling contains a triple-quoted (`"""` / `'''`)
-    /// string. Everything past such an opener is where the lossy grammar's
-    /// naive quote model and `lexScanQuoted` can disagree, so the lossy
-    /// decoders reject it up front instead of fabricating a fragment.
-    static func containsMultilineStringSpelling(_ s: String) -> Bool {
-        let a = Array(s.unicodeScalars)
-        var i = 0
-        while i < a.count {
-            let c = a[i]
-            if c == "\"" || c == "'" {
-                let (next, _, multiline) = lexScanQuoted(a, i)
-                if multiline { return true }
-                i = max(next, i + 1)
-                continue
-            }
-            i += 1
-        }
-        return false
-    }
-
-    /// Prepare a multi-line ARRAY value for the scalar-grammar replay:
-    /// normalize CRLF terminators to LF — only OUTSIDE string spans, so string
-    /// content is never rewritten — and throw on a raw CR left INSIDE a string
-    /// span (invalid TOML; the replay cannot reproduce that spelling, so
-    /// failing loudly beats silently misparsing).
-    ///
-    /// DO NOT "simplify" this away as redundant because `parseFlat`'s splitter
-    /// reads CRLF correctly by itself. This function is the SOLE CR filter on
-    /// the strict path: every value with an interior newline comes through
-    /// here (or throws). The guard is invisible to the fuzz corpus — measured
-    /// 0 of 8014 replayed spellings (3000 mixed-terminator fuzz docs + the 7
-    /// real-config fixtures + their CRLF twins) carry a CR — so a green suite
-    /// after deleting either half proves nothing; invalid raw-CR-in-string
-    /// arrays would start decoding instead of throwing.
-    static func normalizedMultilineArrayValue(_ s: String, line: Int) throws -> String {
-        let a = Array(s.unicodeScalars)
-        var out = String.UnicodeScalarView()
-        var i = 0
-        while i < a.count {
-            let c = a[i]
-            if c == "\"" || c == "'" {
-                let (next, _, _) = lexScanQuoted(a, i)
-                let end = min(max(next, i + 1), a.count)
-                if a[i..<end].contains("\r") {
-                    throw ParseError(line: line, message: "unrecognised value '\(s)'")
-                }
-                out.append(contentsOf: a[i..<end])
-                i = end
-                continue
-            }
-            if c == "\r", i + 1 < a.count, a[i + 1] == "\n" {
-                out.append("\n")
-                i += 2
-                continue
-            }
-            out.append(c)
-            i += 1
-        }
-        return String(out)
-    }
-
-    /// Decode a value spelling through the shared scalar grammar, requiring
-    /// the replay to consume it WHOLE: anything in the synthetic `__v__ =
-    /// <text>` document beyond that single binding means the naive model
-    /// closed the value early (an out-of-grammar spelling) — nil, so the fold
-    /// throws instead of silently dropping the over-consumed tail.
-    /// `decodeScalar` (`Annotated.Entry.value`'s lenient sibling) has no
-    /// wholeness requirement; the strict fold deliberately does.
-    static func decodeWholeScalar(_ text: String) -> Toml.Value? {
-        let doc = Toml.parseFlat("__v__ = \(text)")
-        guard doc.arrays.isEmpty,
-              doc.tables.count == 1,
-              let root = doc.tables[""],
-              root.count == 1
-        else { return nil }
-        return root["__v__"]
     }
 }

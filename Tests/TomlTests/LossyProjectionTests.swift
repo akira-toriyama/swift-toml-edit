@@ -2,10 +2,9 @@ import Testing
 import Foundation
 @testable import Toml
 
-// Behavioral contract of the LOSSY read projection (`parse` / `parseFlat` /
-// `Value` / `Document` / `Row` + `SourceSpan` / accessors): what the five
-// consumers depend on. Independent of the lossless `Annotated` round-trip
-// (RoundTripTests).
+// Behavioral contract of the LOSSY read projection (`parse` / `Value` / `Row`
+// + `SourceSpan` / accessors): what the five consumers depend on. Independent
+// of the lossless `Annotated` round-trip (RoundTripTests).
 
 // MARK: - Value model
 
@@ -28,7 +27,7 @@ import Foundation
     #expect(Toml.Value.array([.string("a"), .int(2), .string("b")]).asStringArray == ["a", "b"])
 }
 
-// MARK: - Nested strict parse (chord)
+// MARK: - Nested parse
 
 @Test func nestedDottedKeysAndHeaders() throws {
     let root = try Toml.parse("""
@@ -118,6 +117,24 @@ import Foundation
     #expect(rows[0].fields.keys.sorted() == ["input"])   // no synthetic location key in the fields
 }
 
+@Test func tableAfterArrayOfTablesClosesTheRow() throws {
+    let root = try Toml.parse("""
+    [[exclude]]
+    app = "A"
+    action = "float"
+    [[exclude]]
+    app = "B"
+    [other]
+    z = 1
+    """)
+    let rows = try #require(root["exclude"]?.asArrayOfTables)
+    #expect(rows.count == 2)
+    #expect(rows[0]["app"]?.asString == "A")
+    #expect(rows[0]["action"]?.asString == "float")
+    #expect(rows[1].fields == ["app": .string("B")])   // `z` is not a field of the last row
+    #expect(root["other"]?.asTable?["z"]?.asInt == 1)
+}
+
 @Test func handConstructedRowHasNilSpan() {
     // A synthesized desugar row has no source line; consumers rely on nil.
     let r = Toml.Row(fields: ["input": .string("a")])
@@ -141,137 +158,91 @@ import Foundation
     #expect(throws: Toml.ParseError.self) { try Toml.parse("x 1") }          // missing '='
 }
 
-// MARK: - Flat lenient parse (facet / perch / wand)
+// MARK: - The value grammar
 
-@Test func flatLiteralHeaders() {
-    let doc = Toml.parseFlat("""
-    [cast]
-    button = "right"
-    [cast.overlay.trail]
-    width = 3
-    color = "#3b82f6"
-    """)
-    #expect(doc.tables["cast"]?["button"]?.asString == "right")
-    #expect(doc.tables["cast.overlay.trail"]?["width"]?.asInt == 3)
-    #expect(doc.tables["cast.overlay.trail"]?["color"]?.asString == "#3b82f6")
-    #expect(doc.tables["cast"]?["overlay.trail"] == nil)
-}
-
-@Test func flatArrayOfTables() throws {
-    let doc = Toml.parseFlat("""
-    [[exclude]]
-    app = "A"
-    action = "float"
-    [[exclude]]
-    app = "B"
-    [other]
-    z = 1
-    """)
-    let rows = try #require(doc.arrays["exclude"])
-    #expect(rows.count == 2)
-    #expect(rows[0]["app"]?.asString == "A")
-    #expect(rows[0]["action"]?.asString == "float")
-    #expect(rows[1]["app"]?.asString == "B")
-    #expect(rows[0]["__line__"] == nil)   // flat rows carry no synthetic location key
-    #expect(rows[0].count == 2)
-    #expect(doc.tables["other"]?["z"]?.asInt == 1)   // a plain [section] closes the AoT
-}
-
-@Test func lenientDropsBadLineKeepsRest() {
-    let doc = Toml.parseFlat("""
-    [s]
-    good = 1
-    bad = red
-    also-good = "yes"
-    """)
-    #expect(doc.tables["s"]?["good"]?.asInt == 1)
-    #expect(doc.tables["s"]?["bad"] == nil)
-    #expect(doc.tables["s"]?["also-good"]?.asString == "yes")
-}
-
-@Test func hexInt() {
-    let doc = Toml.parseFlat("""
+@Test func hexInt() throws {
+    let root = try Toml.parse("""
     [c]
     white = 0xFFFFFF
     black = 0x000000
     """)
-    #expect(doc.tables["c"]?["white"]?.asInt == 0xFFFFFF)
-    #expect(doc.tables["c"]?["black"]?.asInt == 0)
+    #expect(root["c"]?.asTable?["white"]?.asInt == 0xFFFFFF)
+    #expect(root["c"]?.asTable?["black"]?.asInt == 0)
 }
 
-@Test func intBeforeDouble() {
-    let doc = Toml.parseFlat("""
+@Test func intBeforeDouble() throws {
+    let n = try #require(try Toml.parse("""
     [n]
     whole = 2
     frac = 1.5
     exp = 1e3
-    """)
-    #expect(doc.tables["n"]?["whole"] == .int(2))
-    #expect(doc.tables["n"]?["frac"] == .double(1.5))
-    #expect(doc.tables["n"]?["exp"] == .double(1000))
+    """)["n"]?.asTable)
+    #expect(n["whole"] == .int(2))
+    #expect(n["frac"] == .double(1.5))
+    #expect(n["exp"] == .double(1000))
 }
 
-@Test func quotesAndEscapes() {
-    let doc = Toml.parseFlat(#"""
+@Test func quotesAndEscapes() throws {
+    let q = try #require(try Toml.parse(#"""
     [q]
     dq = "a\tb\nc\"d"
     literal = 'raw \n stays'
     unknown = "x\qy"
-    """#)
-    #expect(doc.tables["q"]?["dq"]?.asString == "a\tb\nc\"d")
-    #expect(doc.tables["q"]?["literal"]?.asString == #"raw \n stays"#)
-    #expect(doc.tables["q"]?["unknown"]?.asString == "xqy")  // \q → q
+    """#)["q"]?.asTable)
+    #expect(q["dq"]?.asString == "a\tb\nc\"d")
+    #expect(q["literal"]?.asString == #"raw \n stays"#)
+    #expect(q["unknown"]?.asString == "xqy")  // \q → q
 }
 
-@Test func commentInsideQuotedStringPreserved() {
-    let doc = Toml.parseFlat("""
+@Test func commentInsideQuotedStringPreserved() throws {
+    let root = try Toml.parse("""
     [c]
     url = "https://x/#frag"   # trailing comment stripped
     """)
-    #expect(doc.tables["c"]?["url"]?.asString == "https://x/#frag")
+    #expect(root["c"]?.asTable?["url"]?.asString == "https://x/#frag")
 }
 
 // A `#` after an escaped `\"` must still be the comment; swallowing it as
-// string interior would drop the whole binding.
-@Test func escapedQuoteBeforeTrailingComment() {
-    let doc = Toml.parseFlat(#"""
+// string interior would lose the value.
+@Test func escapedQuoteBeforeTrailingComment() throws {
+    let t = try #require(try Toml.parse(#"""
     [s]
     say = "echo \"hi\""   # greet
     plain = "no escapes"   # comment
-    """#)
-    #expect(doc.tables["s"]?["say"]?.asString == #"echo "hi""#)
-    #expect(doc.tables["s"]?["plain"]?.asString == "no escapes")
+    """#)["s"]?.asTable)
+    #expect(t["say"]?.asString == #"echo "hi""#)
+    #expect(t["plain"]?.asString == "no escapes")
 }
 
-@Test func escapedQuoteInsideArrayElement() {
-    let doc = Toml.parseFlat(#"""
+@Test func escapedQuoteInsideArrayElement() throws {
+    let root = try Toml.parse(#"""
     [s]
     xs = ["a, \"b\"", "c"]   # two elements, not three
     """#)
-    #expect(doc.tables["s"]?["xs"]?.asStringArray == [#"a, "b""#, "c"])
+    #expect(root["s"]?.asTable?["xs"]?.asStringArray == [#"a, "b""#, "c"])
 }
 
-@Test func escapedQuoteInMultilineArray() {
-    let doc = Toml.parseFlat(#"""
+@Test func escapedQuoteInMultilineArray() throws {
+    let t = try #require(try Toml.parse(#"""
     [s]
     xs = [
         "plain",
         "with \"quote\" inside",
     ]
     after = 1
-    """#)
-    #expect(doc.tables["s"]?["xs"]?.asStringArray == ["plain", #"with "quote" inside"#])
-    #expect(doc.tables["s"]?["after"]?.asInt == 1)
+    """#)["s"]?.asTable)
+    #expect(t["xs"]?.asStringArray == ["plain", #"with "quote" inside"#])
+    #expect(t["after"]?.asInt == 1)
 }
 
-@Test func emptyAndTrailingCommaArrays() {
-    let doc = Toml.parseFlat("""
+@Test func emptyAndTrailingCommaArrays() throws {
+    let t = try #require(try Toml.parse("""
     [a]
     empty = []
     trail = ["x", "y",]
-    """)
-    #expect(doc.tables["a"]?["empty"] == .array([]))
-    #expect(doc.tables["a"]?["trail"]?.asStringArray == ["x", "y"])
+    """)["a"]?.asTable)
+    #expect(t["empty"] == .array([]))
+    #expect(t["trail"]?.asStringArray == ["x", "y"])
 }
 
 // MARK: - One string is one quoted token
@@ -289,12 +260,12 @@ import Foundation
     #""a\""#,             // the last quote is escaped: the string never closes
     #""""a""""#,          // out of the grammar: a multi-line string
 ])
-func stringMustCloseAtTheEndOfItsValue(_ value: String) {
+func stringMustCloseAtTheEndOfItsValue(_ value: String) throws {
     let source = "before = 1\nx = \(value)\nafter = 2\n"
     #expect(throws: Toml.ParseError.self) { try Toml.parse(source) }
     #expect(throws: Toml.ParseError.self) { try Toml.parseWithSpans(source) }
-    #expect(Toml.parseFlat(source)
-            == Toml.Document(tables: ["": ["before": .int(1), "after": .int(2)]]))
+    let x = try #require(try Toml.Annotated(parsing: source).root.entry(forKey: "x"))
+    #expect(x.value == nil)
 }
 
 // The neighbours that ARE one string: a quote of the other kind, an escaped
@@ -316,7 +287,6 @@ func quotesInsideOneStringStayContent(_ spelling: String, _ content: String) thr
         "xs": .array([.string(content), .string(content)]),
     ]
     #expect(try Toml.parse(source) == expected)
-    #expect(Toml.parseFlat(source) == Toml.Document(tables: ["": expected]))
 }
 
 // MARK: - Delimiters that join with a neighbour
@@ -349,7 +319,6 @@ func joinedDelimitersStillDelimit(_ spelling: String, _ content: String) throws 
         "after": .int(1),
     ]
     #expect(try Toml.parse(source) == expected)
-    #expect(Toml.parseFlat(source) == Toml.Document(tables: ["": expected]))
     #expect(try Toml.Annotated(parsing: "x = \(spelling)").typedTree()
             == .table([(key: "x", value: .string(content))]))
 }
@@ -359,23 +328,20 @@ func joinedDelimitersStillDelimit(_ spelling: String, _ content: String) throws 
     let source = "[t.\"\(key)\"]\n\"\(key)\".c = {\"\(key)\" = 1}\n"
     let inner: Toml.Value = .table([key: .table(["c": .table([key: .int(1)])])])
     #expect(try Toml.parse(source) == ["t": .table([key: inner])])
-    #expect(Toml.parseFlat(source).tables["t.\"\(key)\""]
-            == ["\"\(key)\".c": .table([key: .int(1)])])
 }
 
-// MARK: - CRLF line endings (parseFlat)
+// MARK: - CRLF line endings
 
 // A Swift `Character` folds "\r\n" into ONE grapheme, so a Character-based
-// line split sees a whole CRLF document as a single line and leniently drops
-// nearly all of it. The contract: a CRLF document reads exactly like its LF
-// twin.
+// line split sees a whole CRLF document as a single line. The contract: a
+// CRLF document reads exactly like its LF twin.
 
-@Test func flatParsesCRLFDocument() throws {
-    let doc = Toml.parseFlat("a = 1\r\nb = \"x\"\r\n[t]\r\nc = 3\r\n[[r]]\r\nname = \"n\"\r\n")
-    #expect(doc.tables[""]?["a"]?.asInt == 1)
-    #expect(doc.tables[""]?["b"]?.asString == "x")
-    #expect(doc.tables["t"]?["c"]?.asInt == 3)
-    let rows = try #require(doc.arrays["r"])
+@Test func parsesCRLFDocument() throws {
+    let root = try Toml.parse("a = 1\r\nb = \"x\"\r\n[t]\r\nc = 3\r\n[[r]]\r\nname = \"n\"\r\n")
+    #expect(root["a"]?.asInt == 1)
+    #expect(root["b"]?.asString == "x")
+    #expect(root["t"]?.asTable?["c"]?.asInt == 3)
+    let rows = try #require(root["r"]?.asArrayOfTables)
     #expect(rows.count == 1)
     #expect(rows[0]["name"]?.asString == "n")
 }
@@ -390,18 +356,18 @@ private func crlfTwin(of lf: String) throws -> String {
     return lf.replacingOccurrences(of: "\n", with: "\r\n")
 }
 
-@Test func flatCRLFDocumentEqualsLFTwin() throws {
+@Test func crlfDocumentEqualsLFTwin() throws {
     let lf = "a = 1\nb = \"x\"\n\n# banner\n[t]\nc = 3\nxs = [\n  \"p\",\n  \"q\",\n]\n\n[[r]]\nname = \"n\"\n[[r]]\nname = \"m\"\n"
-    #expect(Toml.parseFlat(try crlfTwin(of: lf)) == Toml.parseFlat(lf))
+    #expect(try Toml.parse(try crlfTwin(of: lf)) == Toml.parse(lf))
 }
 
-@Test func flatCRLFMultilineArray() throws {
-    let doc = Toml.parseFlat("xs = [\r\n  1,\r\n  2,\r\n]\r\nafter = true\r\n")
-    #expect(doc.tables[""]?["xs"]?.asArray == [.int(1), .int(2)])
-    #expect(doc.tables[""]?["after"]?.asBool == true)
+@Test func crlfMultilineArray() throws {
+    let root = try Toml.parse("xs = [\r\n  1,\r\n  2,\r\n]\r\nafter = true\r\n")
+    #expect(root["xs"]?.asArray == [.int(1), .int(2)])
+    #expect(root["after"]?.asBool == true)
 }
 
-// `Entry.value` rides `parseFlat` too, so it shares the CRLF contract.
+// `Entry.value` reads through the same reader, so it shares the CRLF contract.
 @Test func annotatedEntryValueDecodesCRLFMultilineArray() throws {
     let dom = try Toml.Annotated(parsing: "xs = [\r\n  1,\r\n  2,\r\n]\r\n")
     #expect(dom.root.entry(forKey: "xs")?.value == .array([.int(1), .int(2)]))
@@ -409,8 +375,8 @@ private func crlfTwin(of lf: String) throws -> String {
 
 // MARK: - Multi-line arrays
 
-@Test func multilineArrayFlat() {
-    let doc = Toml.parseFlat("""
+@Test func multilineArrayWithInlineComment() throws {
+    let behavior = try #require(try Toml.parse("""
     [behavior]
     roles = [
         "Button",
@@ -418,9 +384,9 @@ private func crlfTwin(of lf: String) throws -> String {
         "Link",
     ]
     min-size = 6
-    """)
-    #expect(doc.tables["behavior"]?["roles"]?.asStringArray == ["Button", "MenuItem", "Link"])
-    #expect(doc.tables["behavior"]?["min-size"]?.asInt == 6)   // the line cursor lands after the array
+    """)["behavior"]?.asTable)
+    #expect(behavior["roles"]?.asStringArray == ["Button", "MenuItem", "Link"])
+    #expect(behavior["min-size"]?.asInt == 6)   // the entry after the array is its own
 }
 
 @Test func multilineArrayNested() throws {
@@ -432,6 +398,52 @@ private func crlfTwin(of lf: String) throws -> String {
     ]
     """)
     #expect(root["opt"]?.asTable?["exclude"]?.asStringArray == ["a.app", "b.app"])
+}
+
+// MARK: - A value is read whole or not at all
+
+// The reader takes a value as the text it is. It does not cut the value into
+// lines and join them again, so a line break is whitespace between the
+// elements of an array and nowhere else. `Entry.value` reads through the same
+// reader: it is nil exactly where `parse` throws.
+@Test(arguments: [
+    "x = [ \"a\n\", 1 ]\n",           // a string that runs into the line break
+    "x = [ \"a\n\", 1 ]\n???\n",      // the same, with a line left after the `]`
+    "x = [ \"a\\\nb\", 1 ]\n",        // a `\` before the line break continues nothing
+    "x = [ {a = 1,\n b = 2} ]\n",      // an inline table with a line break of its own
+    "x = [\n  \"a\rb\",\n]\n",        // a lone CR in a string, in a value that spans lines
+    "x = [\n  1\u{0B}\n]\n",          // a vertical tab is not a line break
+    "x = [\n  1\r\r\n]\n",            // nor is a CR that no LF follows
+])
+func valueBrokenAtALineBreakIsNotRead(_ source: String) throws {
+    #expect(throws: Toml.ParseError.self) { try Toml.parse(source) }
+    #expect(throws: Toml.ParseError.self) { try Toml.parseWithSpans(source) }
+    let x = try #require(try Toml.Annotated(parsing: source).root.entry(forKey: "x"))
+    #expect(x.value == nil)
+}
+
+@Test func unreadValueIsReportedWhole() {
+    // The message quotes the whole value, lines the reader did not get to
+    // included, at the line the value starts on.
+    #expect(throws: Toml.ParseError(line: 2, message: "unrecognised value '[ \"a\n\", 1 ]\n???'")) {
+        try Toml.parse("before = 1\nx = [ \"a\n\", 1 ]\n???\n")
+    }
+}
+
+@Test func arrayInsideAnInlineTableMaySpanLines() throws {
+    // The line breaks belong to the inner array, not to the table.
+    let source = "x = [ {a = [\n  1,\n  2,\n]} ]\n"
+    let expected: Toml.Value = .array([.table(["a": .array([.int(1), .int(2)])])])
+    #expect(try Toml.parse(source)["x"] == expected)
+    #expect(try Toml.Annotated(parsing: source).root.entry(forKey: "x")?.value == expected)
+}
+
+@Test func valueThatSpansLinesMustBeAnArray() throws {
+    // Valid TOML, outside this projection: the value starts with a `{`.
+    let source = "x = {a = [\n  1,\n]}\n"
+    #expect(throws: Toml.ParseError.self) { try Toml.parse(source) }
+    #expect(try Toml.Annotated(parsing: source).root.entry(forKey: "x")?.value == nil)
+    #expect(throws: Never.self) { try Toml.Annotated(parsing: source).typedTree() }
 }
 
 // MARK: - Real config golden corpus
@@ -451,68 +463,71 @@ func realConfigsReadIdenticallyAsCRLF(_ name: String) throws {
     // because the family edits config on macOS, where editors write LF —
     // so no fixture exercises it by itself.
     let lf = try fixture(name)
-    let doc = Toml.parseFlat(lf)
-    let bindings = doc.tables.values.reduce(0) { $0 + $1.count }
-        + doc.arrays.values.reduce(0) { $0 + $1.reduce(0) { $0 + $1.count } }
-    #expect(bindings > 0, "fixture parsed to nothing — the CRLF comparison would be vacuous")
-    #expect(Toml.parseFlat(try crlfTwin(of: lf)) == doc)
+    let root = try Toml.parse(lf)
+    #expect(!root.isEmpty, "fixture parsed to nothing — the CRLF comparison would be vacuous")
+    #expect(try Toml.parse(try crlfTwin(of: lf)) == root)
 }
 
-@Test func chordRealConfigParsesStrict() throws {
+@Test func chordRealConfigParses() throws {
     let root = try Toml.parse(try fixture("chord.config"))
     let opts = try #require(root["options"]?.asTable)
     #expect(opts["passthrough-unmatched"]?.asBool == true)
     #expect(opts["exclude-apps"]?.asArray != nil)
 }
 
-@Test func facetRealConfigParsesFlat() throws {
-    let doc = Toml.parseFlat(try fixture("facet.config"))
-    #expect(doc.tables["theme"]?["name"]?.asString == "terminal")
-    #expect(doc.tables["grid"]?["cols"]?.asInt == 5)
-    #expect((doc.arrays["exclude"]?.count ?? 0) >= 3)
-    #expect(doc.arrays["exclude"]?.first?["app"]?.asString == "com.apple.systempreferences")
-    #expect(doc.arrays["desktop.1.section"]?.count == 2)
-    #expect(doc.arrays["desktop.1.section"]?.first?["label"]?.asString == "Main")
-    #expect(doc.arrays["desktop.1.section"]?.first?["layout"]?.asString == "bsp")
-    #expect(doc.tables["desktop.2"]?["type"]?.asString == "isolate")
-    #expect(doc.tables["desktop.2"]?["match"]?.asString
-            == "app~=Chrome or app~=Safari or app~=Firefox")
-    #expect(doc.tables["desktop.2"]?["show-non-matching"]?.asBool == true)
+@Test func facetRealConfigParses() throws {
+    let root = try Toml.parse(try fixture("facet.config"))
+    #expect(root["theme"]?.asTable?["name"]?.asString == "terminal")
+    #expect(root["grid"]?.asTable?["cols"]?.asInt == 5)
+    let exclude = try #require(root["exclude"]?.asArrayOfTables)
+    #expect(exclude.count >= 3)
+    #expect(exclude.first?["app"]?.asString == "com.apple.systempreferences")
+    let desktop = try #require(root["desktop"]?.asTable)
+    let sections = try #require(desktop["1"]?.asTable?["section"]?.asArrayOfTables)
+    #expect(sections.count == 2)
+    #expect(sections.first?["label"]?.asString == "Main")
+    #expect(sections.first?["layout"]?.asString == "bsp")
+    let isolate = try #require(desktop["2"]?.asTable)
+    #expect(isolate["type"]?.asString == "isolate")
+    #expect(isolate["match"]?.asString == "app~=Chrome or app~=Safari or app~=Firefox")
+    #expect(isolate["show-non-matching"]?.asBool == true)
     // [alias] / [tags] / [[rule]] ship COMMENTED OUT in the vendored sample;
-    // these two are a fixture-drift tripwire, not a parser check (a commented
-    // header fails the `[` prefix test before comment-stripping is consulted).
-    #expect(doc.tables["alias"] == nil)
-    #expect(doc.tables["tags"] == nil)
+    // these two are a fixture-drift tripwire, not a parser check.
+    #expect(root["alias"] == nil)
+    #expect(root["tags"] == nil)
     // The leak that CAN happen: a commented block's key lines landing in the
     // live table above them. `[config]` sits directly above the commented
     // `[tags]`, so it is where that pollution would surface.
-    #expect(doc.tables["config"]?.count == 2)   // export-path + auto-promote
-    #expect(doc.tables["config"]?.keys.contains { $0.hasPrefix("#") } == false)
+    let config = try #require(root["config"]?.asTable)
+    #expect(config.count == 2)   // export-path + auto-promote
+    #expect(config.keys.contains { $0.hasPrefix("#") } == false)
 }
 
-@Test func wandRealConfigParsesFlat() throws {
-    let doc = Toml.parseFlat(try fixture("wand.config"))
-    #expect(doc.tables["cast.overlay.trail"]?["color"]?.asString == "#3b82f6")
-    #expect(doc.tables["cast.overlay.trail"]?["width"]?.asInt == 3)
-    #expect((doc.arrays["cast.cursor.rule"] ?? doc.arrays["tome.cursor.item"]) != nil)
+@Test func wandRealConfigParses() throws {
+    let root = try Toml.parse(try fixture("wand.config"))
+    let trail = try #require(root["cast"]?.asTable?["overlay"]?.asTable?["trail"]?.asTable)
+    #expect(trail["color"]?.asString == "#3b82f6")
+    #expect(trail["width"]?.asInt == 3)
+    let rules = root["cast"]?.asTable?["cursor"]?.asTable?["rule"]?.asArrayOfTables
+    let items = root["tome"]?.asTable?["cursor"]?.asTable?["item"]?.asArrayOfTables
+    #expect((rules ?? items) != nil)
 }
 
-@Test func perchRealConfigParsesFlat() throws {
-    let doc = Toml.parseFlat(try fixture("perch.config"))
-    #expect(doc.tables["hotkey"]?["active"]?.asString == "shift+space")
-    #expect(doc.tables["overlay.sound"]?["volume"]?.asDouble == 0.5)
+@Test func perchRealConfigParses() throws {
+    let root = try Toml.parse(try fixture("perch.config"))
+    #expect(root["hotkey"]?.asTable?["active"]?.asString == "shift+space")
+    #expect(root["overlay"]?.asTable?["sound"]?.asTable?["volume"]?.asDouble == 0.5)
 }
 
 // perch ships a MULTI-LINE `roles` array; a single-line array reader would
-// silently drop it.
-@Test func perchMultilineRolesNowParses() throws {
-    let doc = Toml.parseFlat(try fixture("perch.config"))
+// refuse it.
+@Test func perchMultilineRolesParse() throws {
+    let root = try Toml.parse(try fixture("perch.config"))
     let roles = try #require(
-        doc.tables["behavior"]?["roles"]?.asStringArray,
+        root["behavior"]?.asTable?["roles"]?.asStringArray,
         "perch [behavior].roles multi-line array did not parse"
     )
     #expect(roles.count == 11)
     #expect(roles.first == "Button")
     #expect(roles.last == "SearchField")
-    #expect(roles.contains("SearchField"))
 }

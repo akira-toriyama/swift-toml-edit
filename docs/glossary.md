@@ -11,7 +11,7 @@ The normative document collecting the **canonical names** of every part of
 swift-toml-edit (STE). Code, documentation, commit messages, PR titles, and
 prompts to Claude Code all use the names listed here. The goal is to keep the
 user and Claude Code from drifting apart on what a thing is called. Canonical
-names are 1:1 with code identifiers (`Annotated`, `parseFlat`, `SourceSpan`, …).
+names are 1:1 with code identifiers (`Annotated`, `parseWithSpans`, `SourceSpan`, …).
 
 STE is the atelier family's **one format-preserving TOML library** (Swift's
 missing toml_edit). This glossary defines **STE-specific terms only**. The
@@ -22,10 +22,11 @@ and friends) is not duplicated here; facet's glossary is the canon for it:
 ## Two-layer architecture
 
 STE's core is **one lossless DOM with a lossy projection on top**. All editing
-happens in the lossless layer; the lossy layer re-exposes the read API under the
-same names sill's `Toml` had.
+happens in the lossless layer; the lossy layer is the read API for callers that
+want only the values.
 
-- `Toml.swift` — lossy read projection (`parse` / `parseFlat` / `Value` / `Document`).
+- `Toml.swift` — lossy read projection (`parse` / `Value` / accessors).
+- `ValueReader.swift` — the value reader of the lossy projection (`readValue`).
 - `Annotated.swift` — the lossless format-preserving DOM types (block / entry / body / trivia).
 - `AnnotatedParse.swift` — the tiler folding physical lines into the DOM (`lexLines` / `lexValueText`).
 - `AnnotatedEdit.swift` — functional edit ops (reorder / remove / set / upsert).
@@ -64,9 +65,9 @@ untouched. The strongest round-trip invariant.
 - Related: [[format-preserving]]
 
 ### full format-preservation
-A restatement of "anything that parses round-trips". The lenient
-"skip the broken line" behaviour is reproduced only in the lossy projection
-layer; the lossless parse is strict.
+A restatement of "anything that parses round-trips". The lossless parse is
+strict, and so is the lossy projection on top of it: neither skips a line it
+cannot read.
 - Code: Toml.swift, Annotated.swift
 - Related: [[format-preserving]] [[lossy projection]]
 
@@ -91,11 +92,11 @@ nest under `Toml.Annotated`.
 - Related: [[lossy projection]] [[block]] [[edit ops]]
 
 ### lossy projection
-The layer re-exposing the read API under the names sill's `Toml` had
-(`parse` / `parseFlat` / `Value` / `Document`). For config reads that only want
-values: no datetimes, integer radixes folded away.
-- Code: Toml.swift
-- Related: [[lossless Annotated DOM]] [[parse]] [[parseFlat]]
+The read layer for config reads that only want values (`parse` /
+`parseWithSpans` / `Value`): no datetimes, integer radixes folded away. `parse`
+and `Value` keep the names sill's `Toml` had.
+- Code: Toml.swift, ValueReader.swift
+- Related: [[lossless Annotated DOM]] [[parse]] [[value reader]]
 
 ### block
 The structural unit of the lossless DOM (one table, one array-of-tables
@@ -109,7 +110,7 @@ One `key = value` binding inside a block's body. Holds `valueText` (the raw
 spelling of the value) and `value` (on-demand decoding into the lossy
 `Toml.Value`).
 - Code: Annotated.swift
-- Related: [[block]] [[body]]
+- Related: [[block]] [[body]] [[value reader]]
 
 ### body
 The contents of a block: `entries` plus trailing trivia (`trailing`). Leading
@@ -118,18 +119,11 @@ trivia belongs to the block / entry that follows it, never to the body.
 - Related: [[block]] [[entry]] [[trivia]]
 
 ### parse
-The nested, strict read (chord's path). Folds dotted keys, nests
-array-of-tables, and turns each AoT row into a `Row` with a `SourceSpan`.
-Delegates to [[parseWithSpans]] since v3.
+The nested, strict read. Folds dotted keys, nests array-of-tables, and turns
+each AoT row into a `Row` with a `SourceSpan`. Returns the tree of
+[[parseWithSpans]].
 - Code: Toml.swift, ParseWithSpans.swift
-- Related: [[parseFlat]] [[parseWithSpans]] [[Row]]
-
-### parseFlat
-The flat, lenient read (the facet / perch / wand path). Keys by literal header
-name and drops only the one broken line, reading the rest. A line scanner by
-design.
-- Code: Toml.swift
-- Related: [[parse]] [[lossy projection]]
+- Related: [[parseWithSpans]] [[Row]] [[value reader]]
 
 ### parseWithSpans
 The strict engine proper. Derives the nested tree from the lossless DOM and
@@ -137,6 +131,16 @@ attaches line+column spans (`SpannedTree`), for chord's column-precise
 `(config.toml:N:C)` warnings.
 - Code: ParseWithSpans.swift
 - Related: [[parse]] [[SpannedTree]] [[EntrySpans]]
+
+### value reader
+The one reader that turns the text of a value into a `Toml.Value`
+(`readValue`). [[parseWithSpans]] and the `value` of an [[entry]] both read
+through it, so the tree and the DOM agree on what a value means. It reads the
+text as written. A string ends where `lexScanQuoted` says, as it does for the
+[[tiler]]. A value that does not read as a whole is not read at all: `parse`
+throws and `value` is nil.
+- Code: ValueReader.swift, LossyProjectionTests.swift
+- Related: [[lossy projection]] [[entry]] [[tiler]]
 
 ### SpannedTree
 The output of `parseWithSpans`: the nested tree together with per-entry /
@@ -173,7 +177,6 @@ blocks. Owns structure and byte-faithful round-tripping only; semantic checks
 ### lexLines
 Scalar-based physical line splitting. Avoids the trap of `Character` folding
 `\r\n` into one character, so CRLF documents split correctly (the t-b9ws fix).
-Shared by `parse` and `parseFlat`.
 - Code: AnnotatedParse.swift, Lexer.swift
 - Related: [[tiler]] [[lexValueText]]
 
@@ -302,3 +305,14 @@ triple-quoted spellings, and the rest of the tiler's rules — carried over
 unchanged.
 - Code: ParseWithSpans.swift
 - Related: [[parseWithSpans]] [[parse]]
+
+### parseFlat
+deprecated:: 4.0.0
+The retired flat, lenient read, with its result type `Toml.Document`. It keyed
+each table by its literal header name and skipped a line it could not read.
+Removed in 4.0.0: no code in the family called it, and [[parse]] read every
+value through it, so its line joining and line skipping reached the strict
+read. [[parse]] is the read that remains, with the [[value reader]] in place
+of the line scanner.
+- Code: Toml.swift
+- Related: [[parse]] [[value reader]] [[lossy projection]]

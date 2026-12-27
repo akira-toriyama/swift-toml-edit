@@ -1,29 +1,19 @@
 // The config-oriented, LOSSY READ projection: the value-only read path the
-// atelier apps use for config, where a plain dict/tree of values is wanted,
-// not a format-preserving document. Full TOML 1.0 (both directions) lives in
-// the sibling files listed at the bottom.
+// atelier apps use for config, where a plain tree of values is wanted, not a
+// format-preserving document. Full TOML 1.0 (both directions) lives in the
+// sibling files listed at the bottom.
 //
-// Two skins over one shared scalar core, because the consumers diverged on
-// SHAPE and on ERROR POLICY:
-//   • `parse(_:)  throws -> [String: Value]`     — NESTED, STRICT (chord):
-//     dotted keys collapse, `[[a.b]]` nests, every AoT row is a `Row`
-//     carrying the `SourceSpan` of its header for warning attribution
-//     (Span.swift).
-//   • `parseFlat(_:) -> Document`                — FLAT, LENIENT (facet /
-//     perch / wand): tables keyed by the LITERAL header text
-//     (`tables["cast.overlay.trail"]`), and a malformed line is dropped
-//     rather than thrown so a typo costs one binding, not the daemon.
+//   • `parse(_:) throws -> [String: Value]`      — NESTED, STRICT: dotted keys
+//     collapse, `[[a.b]]` nests, every AoT row is a `Row` carrying the
+//     `SourceSpan` of its header for warning attribution (Span.swift).
 //   • `parseWithSpans(_:) throws -> SpannedTree` — `parse`'s tree plus
 //     per-entry / per-header line+column spans (ParseWithSpans.swift). It is
-//     the ONE strict engine: `parse` returns its `.tree`.
+//     the ONE engine: `parse` returns its `.tree`.
 //
-// The skins share `Value` and the scalar grammar: the strict fold replays
-// every value through `parseFlat`'s decoder (`decodeWholeScalar`), so the two
-// can never disagree about what a scalar means. Both split physical lines
-// with the tiler's scalar-based `lexLines`, so CRLF reads like LF on either.
-// `parse` rides the lossless tiler (conformance-grade headers / keys);
-// `parseFlat` stays a line scanner BY DESIGN — skip-the-bad-line leniency
-// cannot ride a strict tiler without an error-recovery story nobody needs.
+// The engine rides the lossless tiler (conformance-grade headers / keys) and
+// reads every value through ONE value reader (ValueReader.swift), the same
+// one behind `Annotated.Entry.value`, so the tree and the DOM can never
+// disagree about what a value means.
 //
 // Grammar boundary of this projection: single-line inline tables; single-
 // AND multi-line arrays (inline `#` comments inside tolerated, trailing
@@ -34,9 +24,9 @@
 // the consumers' whole-ms vs fractional-knob reads.
 //
 // Deliberately NOT surfaced: multi-line strings, date/time literals, integer
-// underscores / octal / binary, inf/nan, arrays-of-arrays, emit. The family's
-// configs don't need them on this path; do not widen the grammar here — the
-// full spec is already available in the sibling files:
+// underscores / octal / binary, emit. The family's configs don't need them on
+// this path; do not widen the grammar here — the full spec is already
+// available in the sibling files:
 //   • lossless DOM: Annotated.swift / AnnotatedParse.swift
 //   • strict typed decode: DecodeStrict.swift / TypedValue.swift / TypedTree.swift
 //   • encode / emit: Serialize.swift / TaggedJSON.swift
@@ -50,9 +40,8 @@ public enum Toml {
 
     /// A parsed TOML value. `.arrayOfTables` holds `[Row]` (fields + the
     /// `[[header]]` `SourceSpan`) rather than a bare `[[String: Value]]`, so
-    /// the nested strict `parse` can attribute warnings to a source line
-    /// without a synthetic dict key. Only `parse` constructs it; `parseFlat`
-    /// keeps its rows as plain `[[String: Value]]` in `Document.arrays`.
+    /// `parse` can attribute warnings to a source line without a synthetic
+    /// dict key.
     public enum Value: Sendable, Equatable {
         case string(String)
         case int(Int64)
@@ -63,8 +52,8 @@ public enum Toml {
         indirect case arrayOfTables([Row])
     }
 
-    /// Thrown by `parse(_:)` (strict). `parseFlat(_:)` swallows it and
-    /// drops the offending line. Lines are 1-based.
+    /// Thrown by `parse(_:)`, `parseWithSpans(_:)` and the lossless
+    /// `Annotated(parsing:)`. Lines are 1-based.
     public struct ParseError: Error, CustomStringConvertible, Equatable, Sendable {
         public let line: Int
         public let message: String
@@ -75,21 +64,7 @@ public enum Toml {
         public var description: String { "line \(line): \(message)" }
     }
 
-    /// The FLAT document `parseFlat(_:)` returns. `tables[""]` is the
-    /// top-level scope; every other key is the *literal* header text
-    /// (`"cast.overlay.trail"`, `"behavior.\"com.apple.Safari\""`).
-    /// `arrays[name]` holds the per-`[[name]]` row list in source order.
-    public struct Document: Sendable, Equatable {
-        public var tables: [String: [String: Value]]
-        public var arrays: [String: [[String: Value]]]
-        public init(tables: [String: [String: Value]] = [:],
-                    arrays: [String: [[String: Value]]] = [:]) {
-            self.tables = tables
-            self.arrays = arrays
-        }
-    }
-
-    // MARK: - Nested, strict (chord)
+    // MARK: - Nested, strict
 
     /// Parse into a NESTED root dictionary, throwing `ParseError` on the
     /// first malformed header / missing `=` / unrecognised scalar.
@@ -99,78 +74,11 @@ public enum Toml {
     /// Span.swift).
     ///
     /// Delegates to `parseWithSpans` — ONE strict engine, so the tree and
-    /// the spans can never disagree. The strictness is the tiler's: a
-    /// control char in a comment, a `[]` header, an invalid bare key and any
-    /// triple-quoted spelling throw (pinned in ParseWithSpansTests). Callers
-    /// that also want source locations call `parseWithSpans` directly.
+    /// the spans can never disagree. Its strictness contract is at the head
+    /// of ParseWithSpans.swift. Callers that also want source locations call
+    /// `parseWithSpans` directly.
     public static func parse(_ source: String) throws -> [String: Value] {
         try parseWithSpans(source).tree
-    }
-
-    // MARK: - Flat, lenient (facet / perch / wand)
-
-    /// Parse into the FLAT `Document` keyed by literal header text, never
-    /// throwing: a malformed header / missing `=` / unrecognised scalar
-    /// drops just that line, the rest still loads. Flat rows are plain
-    /// `[[String: Value]]` (no `Row`/span — the flat consumers don't
-    /// attribute warnings to source lines).
-    public static func parseFlat(_ source: String) -> Document {
-        // Physical lines via the scalar-based `lexLines`, NOT
-        // `split(separator: "\n")`: a Swift `Character` folds "\r\n" into one
-        // grapheme, so a Character-based split sees a CRLF document as ONE
-        // line and leniently drops nearly all of it.
-        let lines = lexLines(stripBOM(source)).map(\.text)
-        var doc = Document()
-        doc.tables[""] = [:]
-        var section = ""
-        var arrayKey: String? = nil
-        var i = 0
-
-        while i < lines.count {
-            let line = stripComment(lines[i])
-                .trimmingCharacters(in: .whitespacesAndNewlines)
-            i += 1
-            if line.isEmpty { continue }
-
-            // `[[x]]` also satisfies the single-bracket test — order matters.
-            if line.hasPrefix("[[") && line.hasSuffix("]]") {
-                let name = String(line.dropFirst(2).dropLast(2))
-                    .trimmingCharacters(in: .whitespaces)
-                arrayKey = name
-                doc.arrays[name, default: []].append([:])
-                continue
-            }
-            if line.hasPrefix("[") && line.hasSuffix("]") {
-                section = String(line.dropFirst().dropLast())
-                    .trimmingCharacters(in: .whitespaces)
-                if doc.tables[section] == nil { doc.tables[section] = [:] }
-                arrayKey = nil
-                continue
-            }
-
-            guard let pair = splitAtEquals(line) else { continue }
-            let key = pair.key.trimmingCharacters(in: .whitespaces)
-            let rhs = completeMultilineArray(
-                pair.value.trimmingCharacters(in: .whitespacesAndNewlines), lines, &i)
-            guard !key.isEmpty, !rhs.isEmpty,
-                  let value = try? parseValue(rhs, lineNo: 0) else { continue }
-
-            if let k = arrayKey {
-                var rows = doc.arrays[k] ?? []
-                if rows.isEmpty { rows.append([:]) }
-                rows[rows.count - 1][key] = value
-                doc.arrays[k] = rows
-            } else {
-                doc.tables[section, default: [:]][key] = value
-            }
-        }
-        return doc
-    }
-
-    /// Drop a single optional leading UTF-8 BOM (U+FEFF) at offset 0 so the
-    /// first key is not corrupted into `"\u{FEFF}key"`. Only at the very start.
-    private static func stripBOM(_ s: String) -> String {
-        s.unicodeScalars.first == "\u{FEFF}" ? String(s.unicodeScalars.dropFirst()) : s
     }
 
     /// 1-based column of the first non-`space`/`tab` character on `line`
@@ -181,149 +89,7 @@ public enum Toml {
         line.prefix { $0 == " " || $0 == "\t" }.count + 1
     }
 
-    // MARK: - Shared scalar / line helpers
-
-    /// Tells code from string content, one scalar at a time, for the scans
-    /// below. Its quote model is the projection's own: a `"""` is an empty
-    /// string and then an opening quote. `lexScanQuoted` reads it as one
-    /// delimiter, and the strict fold rejects such a value because the two
-    /// disagree (see ParseWithSpans.swift), so do not merge them.
-    ///
-    /// It works on scalars, NOT on `Character`s: a quote or a `\` joins with a
-    /// combining mark after it, or a prepending mark before it, into one
-    /// `Character` that equals neither, and the scan would miss the delimiter.
-    private struct QuoteState {
-        /// The delimiter of the string the scan is in; nil in code.
-        private var quote: Unicode.Scalar?
-        private var escaped = false
-
-        /// Take the next scalar and say whether it is code. A string's
-        /// delimiters are not. Only a basic string has escapes, so the `\"` in
-        /// `"a \" b"` does not close it, while a `\` in `'…'` is content.
-        mutating func isCode(_ c: Unicode.Scalar) -> Bool {
-            guard let open = quote else {
-                if c == "\"" || c == "'" { quote = c }
-                return quote == nil
-            }
-            if escaped { escaped = false }
-            else if c == "\\" && open == "\"" { escaped = true }
-            else if c == open { quote = nil }
-            return false
-        }
-    }
-
-    /// Strip an unquoted `#` comment to end of line.
-    private static func stripComment(_ s: String) -> String {
-        var quotes = QuoteState()
-        return String(s.unicodeScalars.prefix { !(quotes.isCode($0) && $0 == "#") })
-    }
-
-    /// Pull following physical lines into an array value until its brackets
-    /// balance (or EOF — an unterminated array is genuinely malformed).
-    /// Inline tables stay single-line on purpose: a `{` that doesn't close is
-    /// left for `parseValue` to reject.
-    private static func completeMultilineArray(_ rhs: String,
-                                               _ lines: [String],
-                                               _ i: inout Int) -> String {
-        guard rhs.unicodeScalars.first == "[" else { return rhs }
-        var acc = rhs
-        while bracketDepth(acc) > 0 && i < lines.count {
-            let cont = stripComment(lines[i])
-                .trimmingCharacters(in: .whitespacesAndNewlines)
-            i += 1
-            if cont.isEmpty { continue }
-            acc += " " + cont
-        }
-        return acc
-    }
-
-    /// Net bracket/brace depth. Brackets inside a string don't count.
-    private static func bracketDepth(_ s: String) -> Int {
-        var quotes = QuoteState()
-        var depth = 0
-        for c in s.unicodeScalars where quotes.isCode(c) {
-            if c == "[" || c == "{" { depth += 1 }
-            else if c == "]" || c == "}" { depth -= 1 }
-        }
-        return depth
-    }
-
-    /// Split `key = value` at the first `=` OUTSIDE a string, so an `=` inside
-    /// a quoted key (`"a=b" = 1`) is not mistaken for the separator. Nil when
-    /// there is none.
-    private static func splitAtEquals(_ s: String) -> (key: String, value: String)? {
-        var quotes = QuoteState()
-        let scalars = s.unicodeScalars
-        guard let eq = scalars.firstIndex(where: { quotes.isCode($0) && $0 == "=" })
-        else { return nil }
-        return (String(scalars[..<eq]), String(scalars[scalars.index(after: eq)...]))
-    }
-
-    private static func parseValue(_ raw: String, lineNo: Int) throws -> Value {
-        let first = raw.unicodeScalars.first, last = raw.unicodeScalars.last
-        let inner = String(raw.unicodeScalars.dropFirst().dropLast())
-        if first == "\"" || first == "'", isOneQuotedToken(raw) {
-            return .string(first == "\"" ? unescape(inner) : inner)
-        }
-        if raw == "true" { return .bool(true) }
-        if raw == "false" { return .bool(false) }
-        if first == "[" {
-            guard last == "]" else {
-                throw ParseError(line: lineNo, message: "unterminated array")
-            }
-            return .array(try splitCommaSeparated(inner)
-                .map { try parseValue($0, lineNo: lineNo) })
-        }
-        if first == "{" {
-            guard last == "}" else {
-                throw ParseError(line: lineNo, message: "unterminated inline table")
-            }
-            var t: [String: Value] = [:]
-            for entry in splitCommaSeparated(inner) {
-                guard let pair = splitAtEquals(entry) else {
-                    throw ParseError(line: lineNo,
-                                     message: "inline table entry '\(entry)' missing '='")
-                }
-                let key = unquoteKey(pair.key.trimmingCharacters(in: .whitespaces))
-                t[key] = try parseValue(pair.value.trimmingCharacters(in: .whitespaces),
-                                        lineNo: lineNo)
-            }
-            return .table(t)
-        }
-        if raw.hasPrefix("0x"), let i = Int64(raw.dropFirst(2), radix: 16) {
-            return .int(i)
-        }
-        if let i = Int64(raw) { return .int(i) }
-        if let d = Double(raw) { return .double(d) }
-        throw ParseError(line: lineNo, message: "unrecognised value '\(raw)'")
-    }
-
-    /// Whether the quote that opens `raw` closes at its last scalar. Without
-    /// this, two strings whose comma was forgotten (`"a" "b"`) read as ONE
-    /// string, a wrong value instead of an error. A triple-quoted spelling is
-    /// refused too: multi-line strings are outside this projection.
-    private static func isOneQuotedToken(_ raw: String) -> Bool {
-        let a = Array(raw.unicodeScalars)
-        let (next, closed, multiline) = lexScanQuoted(a, 0)
-        return closed && !multiline && next == a.count
-    }
-
-    /// Comma-split an array / inline-table body, ignoring commas inside a
-    /// string and inside nested `[…]`/`{…}`. Trailing/empty pieces are
-    /// dropped (so a trailing comma and empty `[]` both work).
-    private static func splitCommaSeparated(_ raw: String) -> [String] {
-        var quotes = QuoteState()
-        var depth = 0
-        return raw.unicodeScalars
-            .split { c in
-                guard quotes.isCode(c) else { return false }
-                if c == "[" || c == "{" { depth += 1 }
-                else if c == "]" || c == "}" { depth -= 1 }
-                return c == "," && depth == 0
-            }
-            .map { String($0).trimmingCharacters(in: .whitespaces) }
-            .filter { !$0.isEmpty }
-    }
+    // MARK: - Dotted keys
 
     /// The LOSSY dotted-path finisher: split on top-level dots, keeping quoted
     /// segments intact (`a."b.c"` → `["a", "b.c"]`), and strip each segment's
@@ -334,23 +100,38 @@ public enum Toml {
         scanDottedSegments(s).map { unquoteKey($0.trimmingCharacters(in: .whitespaces)) }
     }
 
-    /// Split a dotted key / header on top-level dots into the RAW,
-    /// still-quoted, whitespace-included segments. One scanner, TWO
+    /// Split a dotted key / header on the dots outside its strings into the
+    /// RAW, still-quoted, whitespace-included segments. One scanner, TWO
     /// finishers: the lossy projection keeps escapes literal (`unquoteKey`),
     /// the lossless DOM lookup decodes them (`lexUnquoteKey`). Do NOT collapse
     /// the finishers into one — the divergence is a pinned consumer contract
     /// (LossyProjectionTests.lossyKeyEscapesStayLiteral /
     /// ReviewFixesTests.dottedPathLookupDecodesKeyEscapes).
+    ///
+    /// The strings are `lexScanQuoted`'s, as in `lexDottedPathStrict`, so a
+    /// key the tiler accepted splits here exactly as it did there.
     static func scanDottedSegments(_ s: String) -> [String] {
-        var quotes = QuoteState()
-        return s.unicodeScalars
-            .split(omittingEmptySubsequences: false) { quotes.isCode($0) && $0 == "." }
-            .map { String($0) }
+        let a = Array(s.unicodeScalars)
+        var segments: [String] = []
+        var start = 0, i = 0
+        while i < a.count {
+            if a[i] == "\"" || a[i] == "'" {
+                i = lexScanQuoted(a, i).next
+                continue
+            }
+            if a[i] == "." {
+                segments.append(String(String.UnicodeScalarView(a[start..<i])))
+                start = i + 1
+            }
+            i += 1
+        }
+        segments.append(String(String.UnicodeScalarView(a[start...])))
+        return segments
     }
 
     /// Strip a matching surrounding quote pair from a key; escapes inside
     /// stay literal (the lossy finisher — see `scanDottedSegments`).
-    private static func unquoteKey(_ raw: String) -> String {
+    static func unquoteKey(_ raw: String) -> String {
         let scalars = raw.unicodeScalars
         guard scalars.count >= 2, let q = scalars.first, q == "\"" || q == "'",
               scalars.last == q
@@ -358,29 +139,7 @@ public enum Toml {
         return String(scalars.dropFirst().dropLast())
     }
 
-    /// Decode the four escapes in a double-quoted body; an unknown escape
-    /// `\x` emits `x`. This is the union of what the consumers' former
-    /// per-app parsers accepted, so no existing config changes meaning.
-    private static func unescape(_ body: String) -> String {
-        var out = String.UnicodeScalarView()
-        var it = body.unicodeScalars.makeIterator()
-        while let c = it.next() {
-            if c == "\\", let n = it.next() {
-                switch n {
-                case "n":  out.append("\n")
-                case "t":  out.append("\t")
-                case "\"": out.append("\"")
-                case "\\": out.append("\\")
-                default:   out.append(n)
-                }
-            } else {
-                out.append(c)
-            }
-        }
-        return String(out)
-    }
-
-    // MARK: - Nested write / array-of-tables drill (chord)
+    // MARK: - Nested write / array-of-tables drill
 
     // Internal (not private): the WRITERS of the strict nested tree —
     // `parseWithSpans`'s DOM fold (and therefore `parse`) builds through

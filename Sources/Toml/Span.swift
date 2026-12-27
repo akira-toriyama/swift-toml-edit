@@ -8,9 +8,6 @@
 // when a consumer clones a row, which fits the row-clone desugaring the
 // family's config layers use.
 //
-// Only the nested strict parse constructs `Row`s. `parseFlat` keeps its rows
-// as plain `[[String: Value]]` — its flat consumers don't attribute warnings.
-//
 // Row spans locate the `[[header]]`; ENTRY-level key/value locations (the
 // column-precise `(config.toml:N:C)` input) live in `parseWithSpans`'s side
 // index — see ParseWithSpans.swift.

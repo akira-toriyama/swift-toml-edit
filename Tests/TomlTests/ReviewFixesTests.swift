@@ -141,7 +141,6 @@ import Foundation
         #expect(try Toml.Annotated(parsing: s).render() == s)
         #expect(try Toml.Annotated(parsing: s).render().unicodeScalars.first == "\u{FEFF}")
         #expect(try Toml.parse(s)["x"]?.asInt == 1)
-        #expect(Toml.parseFlat(s).tables[""]?["x"]?.asInt == 1)
     }
     @Test func bomMidDocumentNotStripped() {
         parseThrows("x = 1\n\u{FEFF}y = 2\n", "mid-document BOM is invalid")
