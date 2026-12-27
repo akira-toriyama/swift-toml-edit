@@ -30,7 +30,8 @@
 //     (LossyProjectionTests.valueBrokenAtALineBreakIsNotRead);
 //   • the tiler's strictness applies: a control char in a comment
 //     (`lexValidateComment`), a `[]` header and an invalid bare key
-//     (`lexDottedPathStrict`) throw.
+//     (`lexDottedPathStrict`) throw. The keys of an inline table are held to
+//     the same grammar (LossyProjectionTests.invalidInlineTableKeyIsNotRead).
 //
 // Span conventions (all 1-based, columns in Unicode scalars):
 //   • an ENTRY records its key's first character and its value's first

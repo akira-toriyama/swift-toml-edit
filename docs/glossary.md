@@ -137,8 +137,11 @@ The one reader that turns the text of a value into a `Toml.Value`
 (`readValue`). [[parseWithSpans]] and the `value` of an [[entry]] both read
 through it, so the tree and the DOM agree on what a value means. It reads the
 text as written. A string ends where `lexScanQuoted` says, as it does for the
-[[tiler]]. A value that does not read as a whole is not read at all: `parse`
-throws and `value` is nil.
+[[tiler]]. The keys of an inline table read like the keys of a table body: a
+dotted key nests, the escapes of a quoted key stay literal, and the last write
+wins. A value that does not read as a whole, such as an inline table with a key
+outside TOML's key grammar, is not read at all: `parse` throws and `value` is
+nil.
 - Code: ValueReader.swift, LossyProjectionTests.swift
 - Related: [[lossy projection]] [[entry]] [[tiler]]
 
