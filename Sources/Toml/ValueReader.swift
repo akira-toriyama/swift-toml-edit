@@ -156,7 +156,9 @@ private struct ValueReader {
                 return .int(i)
             }
             if let i = Int64(raw) { return .int(i) }
-            if let d = Double(raw) { return .double(d) }
+            // `Double(_:)` ignores a NUL and all that follows it, a line break
+            // included.
+            if !raw.utf8.contains(0), let d = Double(raw) { return .double(d) }
             return nil
         }
     }

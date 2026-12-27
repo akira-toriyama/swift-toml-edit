@@ -471,6 +471,8 @@ private func crlfTwin(of lf: String) throws -> String {
     "x = {a = 1\n}\n",                // before the `}`
     "x = {a\n= 1}\n",                 // around the `=`
     "x = {a =\n[1]}\n",
+    "x = {a =\n1}\n",
+    "x = {a = 1\0\n}\n",             // behind a NUL, where `Double(_:)` stops reading
     "x = {a = [1]\n, b = 2}\n",       // around the `,`
     "x = {a = [\n1\n],\nb = 2}\n",    // beside an array that may span lines
     "x = {a = {b = [\n1\n]\n}}\n",    // one table down
