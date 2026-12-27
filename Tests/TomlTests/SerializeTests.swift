@@ -104,8 +104,7 @@ import Foundation
             .table(["k": .string("v"), "n": .int(3)]),
         ]
         for v in values {
-            let doc = Toml.parseFlat("k = \(Toml.encode(v))")
-            #expect(doc.tables[""]?["k"] == v, "round-trip of \(v)")
+            #expect(try Toml.parse("k = \(Toml.encode(v))")["k"] == v, "round-trip of \(v)")
         }
     }
 }

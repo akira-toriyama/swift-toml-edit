@@ -160,12 +160,10 @@ import Foundation
 
     // MARK: - Entry.value answers nil for a multi-line string spelling (t-fjr0)
 
-    // The lenient decode rides parseFlat, whose naive quote model closes a
-    // triple quote early and fabricates a plausible fragment (`"""` read as
-    // the one-char string `"`). The tiler DOES hand such spellings to
-    // `valueText`, so without the up-front rejection the fabricated value
-    // reaches the public `Entry.value`, which promises nil outside the lossy
-    // grammar.
+    // The tiler DOES hand a triple-quoted spelling to `valueText`. A reader
+    // that takes `"""` for an empty string and an opening quote fabricates a
+    // plausible fragment from it, and the fragment would reach the public
+    // `Entry.value`, which promises nil outside the lossy grammar.
     @Test func entryValueNilForMultilineStringSpellings() throws {
         for s in [
             "a = \"\"\"\nhello\n\"\"\"\n",

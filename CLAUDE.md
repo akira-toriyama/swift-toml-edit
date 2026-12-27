@@ -19,22 +19,27 @@
 - **lossless な `Toml.Annotated` DOM**: 値型（struct/enum）で Sendable。各 node は、元の綴りと、付随する trivia を
   持つ。編集は**関数的**で、`reorderingArrayOfTables(...)` / `removing(...)` は**新しい**文書を返す（Swift の値の
   意味論）。その場で書き換える API は無い。DOM の node の型は `Annotated` の下に入れ子にしてある
-  （`Toml.Annotated.Block` / `.Body` / `.Entry`）。lossy 側の名前 `Toml.Value` / `Toml.Document` と衝突させない
-  ため。
-- **lossy projection**: 読み取りの API を、sill の `Toml` が持っていたのと**同じ**名前で公開し直す。`parse`（入れ子、
-  strict）、`parseFlat`（flat、lenient）、`Value`、`Document`、各 accessor がそれにあたる。gate 付きの統一は、strict の
-  経路では**完了**している。`parseWithSpans`（2.3.0、t-0030/chord#159）は、入れ子の tree を lossless DOM から導き、
+  （`Toml.Annotated.Block` / `.Body` / `.Entry`）。lossy 側の名前 `Toml.Value` と衝突させないため。
+- **lossy projection**: 値だけが欲しい利用者のための、読み取りの API。`parse`（入れ子、strict）、`parseWithSpans`、
+  `Value`、各 accessor がそれにあたる。`parse` と `Value` は、sill の `Toml` が持っていたのと**同じ**名前にしてある。
+  engine は 1 つ。`parseWithSpans`（2.3.0、t-0030/chord#159）が、入れ子の tree を lossless DOM から導き、
   entry ごと・header ごとの行と列の span（`SpannedTree`/`PathSegment`/`EntrySpans`）を足す。これは chord の、列まで
-  正確な `(config.toml:N:C)` の警告のためにある。v3.0.0 からは `parse` がそれに**委譲する**。行ベースの strict な
-  scanner は引退した（唯一の利用者だった chord が、先に `parseWithSpans` へ移った: chord#178–#180）。
-  以前の等価性の差分は、今では `parse` の契約で、ParseWithSpansTests が固定している。CRLF の文書は正しく parse される。
-  三重引用符の綴りと、tiler が拒むゴミ（コメントの中の制御文字、`[]` の header、不正な bare key）は throw する。
-  `parseFlat` は、**設計として**行 scanner のままにする。その寛容さは strict な tiler には載らない。
+  正確な `(config.toml:N:C)` の警告のためにある。`parse` は、その `.tree` を返す（v3.0.0 から）。
+  値の読み手も 1 つ（`ValueReader.swift`）。`parse` と `Annotated.Entry.value` が同じ読み手を通るので、tree と DOM は
+  値の意味で食い違わない。読み手は、値の綴りをそのまま読む。string の境目は、tiler と同じ `lexScanQuoted` が決める。
+  値を行に分けてつなぎ直さず、読めない部分を飛ばさない。全体を読めない値では、`parse` は throw し、`Entry.value` は
+  nil を返す。
+  `parse` の契約は、ParseWithSpansTests と LossyProjectionTests が固定している。CRLF の文書は正しく parse される。
+  throw するのは、三重引用符の綴り、tiler が拒むゴミ（コメントの中の制御文字、`[]` の header、不正な bare key）、
+  改行で壊れた値（string が改行をまたぐ、inline table が自分の改行を持つ、値が閉じた後に行が残る。
+  `valueBrokenAtALineBreakIsNotRead` が固定している）。
+  flat で lenient な `parseFlat` と、その結果の型 `Document` は、v4.0.0 で削除した（t-hdft）。呼ぶ code が family に
+  無くなり、`parse` が値を `parseFlat` に通していたために、行をつなぐ動きと読めない行を落とす動きが strict な
+  `parse` に漏れていた。行 scanner は残っていない。足し直さない。
   出どころの記録: `parse` の `Value.arrayOfTables` が持つのは `[Row]`（各行の `fields` と、`[[header]]` の
   `SourceSpan`。`Span.swift` を見る）で、素の `[[String: Value]]` **ではない**。これは、以前の合成した
   `__line__`/`lineKey` という dict の key を置き換えた（2.0.0）。型の付いた位置なので、ユーザーの key を隠すことが無く、
-  利用者が行を複製するときは値のコピーに載って運ばれる。`parseFlat` は素の `[[String: Value]]` の行のままにする
-  （flat の利用者は、警告に出どころを付けない）。
+  利用者が行を複製するときは値のコピーに載って運ばれる。
 - 編集の操作は、意図して**最小**にしてある。1 つ目は、AoT の並べ替え・削除と serialize。2 つ目は、v2.1.0 から
   （t-12az、facet の設定の自動保存の前提）の、要素ごとの**値**の書き込み（AoT の 1 要素への `settingValue` /
   `upsertingValue`、std table の下の `settingArrayValue`。値は公開の `Toml.encode` で綴る）。3 つ目は、v2.3.0
@@ -45,8 +50,8 @@
 ## 不変条件（破るくらいなら死ぬ）
 - **round-trip の byte 一致**: ブロックを変えなければ、read→write は byte 単位で一致する。1 つのブロックを変えても、
   ほかのブロックはすべて（CRLF / BOM / 混在したインデントも）そのまま残る。
-- **書式の完全な保持**: parse できるものは、すべて round-trip できる。lenient な `parseFlat` の「悪い行を飛ばす」
-  振る舞いは **lossy projection** の層で再現する。lossless の parse は strict。
+- **書式の完全な保持**: parse できるものは、すべて round-trip できる。lossless の parse も lossy projection も
+  strict で、読めない行を飛ばす読み方は、どの層にも無い。
 - **trivia の帰属**: コメントと空行は、その**直後に続く** header のブロックと一緒に動く。ファイル先頭の、ファイル全体への
   コメントは、文書レベルの trivia になる（wand#129 の規則）。
 - **daemon は設定を書かない**（family の規則）: このライブラリは String/DOM → String だけで、ファイル IO は**しない**。

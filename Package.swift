@@ -1,9 +1,8 @@
 // swift-tools-version:6.0
 // swift-toml-edit — format-preserving TOML for Swift (the toml_edit / tomlkit
 // equivalent), the atelier family's ONE TOML implementation: a lossless
-// `Toml.Annotated` DOM plus the lossy `parse` / `parseFlat` projection the
-// five consumers read config through (design brief: atelier
-// docs/swift-toml-edit.md).
+// `Toml.Annotated` DOM plus the lossy `parse` projection the five consumers
+// read config through (design brief: atelier docs/swift-toml-edit.md).
 //
 // ONE module, `Toml` — a bare name is idiomatic (swift-algorithms ships
 // `Algorithms`), and the five consumers' `import Toml` depends on it.

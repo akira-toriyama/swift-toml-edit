@@ -127,8 +127,8 @@ import Foundation
 }
 
 @Test func crlfMultilineArrayParsesAndAttributes() throws {
-    // A CRLF document whose VALUE spans lines rides
-    // `normalizedMultilineArrayValue`, the strict path's only CR filter.
+    // A CRLF document whose VALUE spans lines: inside an array a CRLF is a
+    // line break like an LF.
     let src = "xs = [\r\n  1,\r\n  2,\r\n]\r\nafter = true\r\n"
     let r = try Toml.parseWithSpans(src)
     #expect(r.tree["xs"]?.asArray == [.int(1), .int(2)])
@@ -146,7 +146,7 @@ import Foundation
 
 @Test func loneCRValuesStillParse() throws {
     // A LONE raw CR inside a single-line value is invalid TOML that the
-    // lossy scalar grammar tolerates; the fold's multi-line test is "\n"
+    // lossy scalar grammar tolerates; the reader's line-break test is "\n"
     // ONLY, so these flow through unchanged — never rewritten, never split.
     let basic = try Toml.parse("k = \"a\rb\"\n")
     #expect(basic["k"] == .string("a\rb"))
@@ -161,10 +161,11 @@ import Foundation
 }
 
 @Test func outOfGrammarQuoteSpellingsThrow() {
-    // Past a triple quote the naive quote model and the tiler disagree, so
-    // tolerating means garbage content or silently dropped keys (the tiler
-    // sees an OPEN multi-line string and swallows the next line / header).
-    // No spelling may parse partially.
+    // A reader that takes `"""` for an empty string and an opening quote
+    // disagrees with the tiler from there on, so tolerating means garbage
+    // content or silently dropped keys (the tiler sees an OPEN multi-line
+    // string and swallows the next line / header). No spelling may parse
+    // partially.
     let spellings: [String] = [
         "s = \"\"\"one line\"\"\"\n",              // single-line triple quote
         "a = \"\"\"\"x\"\"\" #junk\"\n",           // quote-run-4 + comment parity

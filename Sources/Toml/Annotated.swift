@@ -12,8 +12,7 @@
 // byte-stable.
 //
 // Node types are nested under `Annotated` (`Toml.Annotated.Block` / `.Body` /
-// `.Entry`) so they do NOT collide with the lossy projection's `Toml.Value` /
-// `Toml.Document`.
+// `.Entry`) so they do NOT collide with the lossy projection's `Toml.Value`.
 //
 // Trivia attribution (the wand#129 rule): a comment banner attaches to the
 // header (or key) block that immediately FOLLOWS it and travels with that
@@ -108,10 +107,10 @@ public extension Toml.Annotated {
         }
 
         /// The value decoded into the lossy `Toml.Value`, or nil if its
-        /// spelling is outside the lossy scalar grammar. Computed on demand:
-        /// the DOM stores only the spelling, which is the source of truth for
-        /// round-trip.
-        public var value: Toml.Value? { Toml.decodeScalar(valueText) }
+        /// spelling is outside the lossy grammar — exactly where `Toml.parse`
+        /// throws `unrecognised value`. Computed on demand: the DOM stores
+        /// only the spelling, which is the source of truth for round-trip.
+        public var value: Toml.Value? { try? Toml.readValue(valueText) }
     }
 
     /// A `[table]` block or one `[[array-of-tables]]` element block, with the

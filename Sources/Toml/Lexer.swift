@@ -1,12 +1,12 @@
 // Shared, string-aware lexer primitives for the lossless parser.
 //
 // Every scanner — comment-stripping, value-continuation, `=` finding, typed
-// decoding — gets ONE shared notion of where a string starts and ends,
-// single- AND triple-quoted, basic AND literal (`lexScanQuoted`), so they can
-// never disagree about string boundaries. A scanner that only tracks bracket
-// balance cannot see a multi-line string: its body lines get re-classified
-// as phantom headers / key=values, and a DOM can round-trip byte-identically
-// while being structurally wrong.
+// decoding, the lossy value reader — gets ONE shared notion of where a string
+// starts and ends, single- AND triple-quoted, basic AND literal
+// (`lexScanQuoted`), so they can never disagree about string boundaries. A
+// scanner that only tracks bracket balance cannot see a multi-line string:
+// its body lines get re-classified as phantom headers / key=values, and a DOM
+// can round-trip byte-identically while being structurally wrong.
 //
 // All scanners work on `[Unicode.Scalar]` (not `Character`) so they compose
 // with `lexLines`' scalar model and a CRLF folded into one `Character` can't
