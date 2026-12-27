@@ -1,7 +1,7 @@
 // The config-oriented, LOSSY READ projection: the value-only read path the
-// atelier apps use for config, where a plain tree of values is wanted, not a
-// format-preserving document. Full TOML 1.0 (both directions) lives in the
-// sibling files listed at the bottom.
+// swift app family uses for config, where a plain tree of values is wanted,
+// not a format-preserving document. Full TOML 1.0 (both directions) lives in
+// the sibling files listed at the bottom.
 //
 //   • `parse(_:) throws -> [String: Value]`      — NESTED, STRICT: dotted keys
 //     collapse, `[[a.b]]` nests, every AoT row is a `Row` carrying the
@@ -24,7 +24,10 @@
 // `\" \\ \n \t` (an unknown `\x` yields `x`); literal strings verbatim;
 // Int64 decimal and `0x` hex; Double; bool. Int is tried before float so a
 // bare `2` stays `.int` — the int-vs-double distinction is load-bearing for
-// the consumers' whole-ms vs fractional-knob reads.
+// the consumers' whole-ms vs fractional-knob reads. Keys compare as Swift
+// `String`s, so two quoted keys that differ only in Unicode normalization
+// (`é` as U+00E9, and as `e` + U+0301) are one key: `parse` keeps the last
+// value, and the strict `typedTree()` throws on the pair as a duplicate.
 //
 // Deliberately NOT surfaced: multi-line strings, date/time literals, integer
 // underscores / octal / binary, emit. The family's configs don't need them on

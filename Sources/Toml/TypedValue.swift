@@ -1,7 +1,7 @@
 // The strict, fully-typed value model — the strict decode layer's output.
 //
 // This is deliberately SEPARATE from the lossy `Toml.Value` (in Toml.swift),
-// which is the frozen, consumer-facing projection the five family apps import:
+// which is the frozen, consumer-facing projection the family apps import:
 // `Toml.Value` has no datetime case and folds every integer radix into `.int`,
 // because that is all the apps need. The official toml-test conformance suite,
 // by contrast, REQUIRES distinguishing the four TOML datetime kinds (offset /
