@@ -27,6 +27,8 @@ points of the lossy projection. They read a value whole or throw: a string does
 not cross a line break, an inline table holds no line break of its own, and no
 line of a value is dropped to make the rest read
 (`valueBrokenAtALineBreakIsNotRead` in `LossyProjectionTests` pins the three).
+An array inside an inline table may span lines, as in TOML
+(`arrayInsideAnInlineTableMaySpanLines`).
 The keys of an inline table read like the keys of a table body: `x = {a.b = 1}`
 nests `b` under `a`, and a key outside TOML's key grammar throws
 (`inlineTableKeysReadLikeBodyKeys` and `invalidInlineTableKeyIsNotRead`).

@@ -467,15 +467,31 @@ private func crlfTwin(of lf: String) throws -> String {
     "x = [ \"a\n\", 1 ]\n???\n",      // the same, with a line left after the `]`
     "x = [ \"a\\\nb\", 1 ]\n",        // a `\` before the line break continues nothing
     "x = [ {a = 1,\n b = 2} ]\n",      // an inline table with a line break of its own
+    "x = {\na = 1}\n",                // the same, not in an array: after the `{`
+    "x = {a = 1\n}\n",                // before the `}`
+    "x = {a\n= 1}\n",                 // around the `=`
+    "x = {a =\n[1]}\n",
+    "x = {a = [1]\n, b = 2}\n",       // around the `,`
+    "x = {a = [\n1\n],\nb = 2}\n",    // beside an array that may span lines
+    "x = {a = {b = [\n1\n]\n}}\n",    // one table down
+    "x = {\n}\n",
+    "x = {a = [\n\"p\nq\"]}\n",       // a string that runs into the line break, in a table
+    "x = 1 [\n]\n",                  // neither an array nor an inline table
+    "x = \u{A0}[\n1\n]\n",            // nor is one after a space that is not TOML's
+    "x = \u{A0}{a = [\n1\n]}\n",
     "x = [\n  \"a\rb\",\n]\n",        // a lone CR in a string, in a value that spans lines
     "x = [\n  1\u{0B}\n]\n",          // a vertical tab is not a line break
     "x = [\n  1\r\r\n]\n",            // nor is a CR that no LF follows
 ])
 func valueBrokenAtALineBreakIsNotRead(_ source: String) throws {
-    #expect(throws: Toml.ParseError.self) { try Toml.parse(source) }
-    #expect(throws: Toml.ParseError.self) { try Toml.parseWithSpans(source) }
-    let x = try #require(try Toml.Annotated(parsing: source).root.entry(forKey: "x"))
-    #expect(x.value == nil)
+    let twins = source.contains("\r") ? [source] : [source, try crlfTwin(of: source)]
+    for source in twins {
+        #expect(throws: Toml.ParseError.self) { try Toml.parse(source) }
+        #expect(throws: Toml.ParseError.self) { try Toml.parseWithSpans(source) }
+        let dom = try Toml.Annotated(parsing: source)
+        #expect(try #require(dom.root.entry(forKey: "x")).value == nil)
+        #expect(throws: Toml.ParseError.self) { try dom.typedTree() }
+    }
 }
 
 @Test func unreadValueIsReportedWhole() {
@@ -484,22 +500,35 @@ func valueBrokenAtALineBreakIsNotRead(_ source: String) throws {
     #expect(throws: Toml.ParseError(line: 2, message: "unrecognised value '[ \"a\n\", 1 ]\n???'")) {
         try Toml.parse("before = 1\nx = [ \"a\n\", 1 ]\n???\n")
     }
+    // A CRLF inside the value is quoted as an LF.
+    #expect(throws: Toml.ParseError(line: 1, message: "unrecognised value '{a = [\n1\n],\nb = 2}'")) {
+        try Toml.parse("x = {a = [\r\n1\r\n],\r\nb = 2}\r\n")
+    }
 }
 
-@Test func arrayInsideAnInlineTableMaySpanLines() throws {
-    // The line breaks belong to the inner array, not to the table.
-    let source = "x = [ {a = [\n  1,\n  2,\n]} ]\n"
-    let expected: Toml.Value = .array([.table(["a": .array([.int(1), .int(2)])])])
-    #expect(try Toml.parse(source)["x"] == expected)
-    #expect(try Toml.Annotated(parsing: source).root.entry(forKey: "x")?.value == expected)
-}
-
-@Test func valueThatSpansLinesMustBeAnArray() throws {
-    // Valid TOML, outside this projection: the value starts with a `{`.
-    let source = "x = {a = [\n  1,\n]}\n"
-    #expect(throws: Toml.ParseError.self) { try Toml.parse(source) }
-    #expect(try Toml.Annotated(parsing: source).root.entry(forKey: "x")?.value == nil)
-    #expect(throws: Never.self) { try Toml.Annotated(parsing: source).typedTree() }
+// The line breaks belong to the array, not to the table around it.
+@Test(arguments: [
+    ("{a = [\n1\n]}", .table(["a": .array([.int(1)])])),
+    ("{a = [\n1\n], b = 2}", .table(["a": .array([.int(1)]), "b": .int(2)])),
+    ("{a = {b = [\n1\n]}}", .table(["a": .table(["b": .array([.int(1)])])])),
+    ("{a = [ # c\n1\n]}", .table(["a": .array([.int(1)])])),
+    ("{a = [\n]}", .table(["a": .array([])])),
+    ("{a.b = [\n  1, # one ]}\n\n  2,\n], a.c = 'x'}",
+     .table(["a": .table(["b": .array([.int(1), .int(2)]), "c": .string("x")])])),
+    ("[ {a = [\n  1,\n  2,\n]} ]", .array([.table(["a": .array([.int(1), .int(2)])])])),
+    ("{a = [\n{b = [\n1\n]},\n{b = []}\n]}",
+     .table(["a": .array([.table(["b": .array([.int(1)])]), .table(["b": .array([])])])])),
+] as [(String, Toml.Value)])
+func arrayInsideAnInlineTableMaySpanLines(_ value: String, _ expected: Toml.Value) throws {
+    let lf = "x = \(value)  # tail\nafter = 3\n"
+    for source in [lf, try crlfTwin(of: lf)] {
+        let r = try Toml.parseWithSpans(source)
+        #expect(r.tree == ["x": expected, "after": .int(3)])
+        #expect(r.entrySpan(.key("after"))?.key.line == lf.filter { $0 == "\n" }.count)
+        let dom = try Toml.Annotated(parsing: source)
+        #expect(dom.root.entry(forKey: "x")?.value == expected)
+        #expect(throws: Never.self) { try dom.typedTree() }
+    }
 }
 
 // MARK: - Real config golden corpus

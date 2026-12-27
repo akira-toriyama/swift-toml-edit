@@ -13,11 +13,10 @@
 //      is skipped: a piece that is not a value refuses the whole value.
 //
 // Line breaks:
-//   • A value that spans lines must be an array.
+//   • A value that spans lines is an array or an inline table.
 //   • Inside an array a line break (LF or CRLF) is whitespace.
 //   • An inline table has no line break of its own, around a key, a `=` or a
-//     comma. An array inside it may span lines again, as in TOML, when the
-//     table itself sits in an array.
+//     comma. It spans lines only through an array inside it, as in TOML.
 //   • No string holds a line break. `lexScanQuoted` lets a `\` in a basic
 //     string take the scalar after it, a line break included, and answers
 //     that `"a\⏎b"` closes: the reader refuses a string with a "\n" in it.
@@ -51,9 +50,11 @@ extension Toml {
     struct UnreadableValue: Error {
         /// The value as `ParseError.message` quotes it: as written when its
         /// strings or its lines rule it out before the structure is read (a
-        /// triple-quoted string; a value that spans lines and is not an array,
-        /// or holds a CR in a string), otherwise with each CRLF written as LF.
-        /// The split is the one the 3.x messages had.
+        /// triple-quoted string; a value that spans lines and is neither an
+        /// array nor an inline table, or holds a CR in a string), otherwise
+        /// with each CRLF written as LF. The split is the one the 3.x messages
+        /// had, except that 3.x quoted an inline table that spans lines as
+        /// written.
         let spelling: String
     }
 
@@ -96,8 +97,8 @@ private struct ValueReader {
             i = next
         }
         // `hasPrefix` on the text as given: whitespace other than space and
-        // tab before the `[` of a value that spans lines refuses it too.
-        if a.contains("\n") && (!text.hasPrefix("[") || crInString) {
+        // tab before the `[` or `{` of a value that spans lines refuses it too.
+        if a.contains("\n") && (!(text.hasPrefix("[") || text.hasPrefix("{")) || crInString) {
             throw Toml.UnreadableValue(spelling: text)
         }
         guard everyStringReads else { throw Toml.UnreadableValue(spelling: Self.withLFLineEnds(a)) }
