@@ -61,6 +61,12 @@ private struct ValueReader {
     private let a: [Unicode.Scalar]
     /// At the index of each opening quote, the index just past its closing
     /// quote; 0 everywhere else.
+    ///
+    /// Pass 2 reads it only at an opening quote: every range pass 2 walks
+    /// starts and ends outside a string, and the walk steps over each string
+    /// whole. A new range must keep to that. At a quote inside a string
+    /// `pieces(of:)` and `firstEquals(in:)` would read the 0 and send the
+    /// walk back to index 0.
     private let stringEnd: [Int]
 
     private static let space = CharacterSet.whitespaces
