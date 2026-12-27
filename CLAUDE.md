@@ -31,8 +31,9 @@
   nil を返す。
   `parse` の契約は、ParseWithSpansTests と LossyProjectionTests が固定している。CRLF の文書は正しく parse される。
   throw するのは、三重引用符の綴り、tiler が拒むゴミ（コメントの中の制御文字、`[]` の header、不正な bare key）、
-  改行で壊れた値（string が改行をまたぐ、inline table が自分の改行を持つ、値が閉じた後に行が残る。
-  `valueBrokenAtALineBreakIsNotRead` が固定している）。
+  inline table の不正な key（`invalidInlineTableKeyIsNotRead` が固定している）、改行で壊れた値（string が改行を
+  またぐ、inline table が自分の改行を持つ、値が閉じた後に行が残る。`valueBrokenAtALineBreakIsNotRead` が固定して
+  いる）。
   flat で lenient な `parseFlat` と、その結果の型 `Document` は、v4.0.0 で削除した（t-hdft）。呼ぶ code が family に
   無くなり、`parse` が値を `parseFlat` に通していたために、行をつなぐ動きと読めない行を落とす動きが strict な
   `parse` に漏れていた。行 scanner は残っていない。足し直さない。

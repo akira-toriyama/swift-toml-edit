@@ -15,9 +15,11 @@
 // one behind `Annotated.Entry.value`, so the tree and the DOM can never
 // disagree about what a value means.
 //
-// Grammar boundary of this projection: single-line inline tables; single-
-// AND multi-line arrays (inline `#` comments inside tolerated, trailing
-// comma and empty `[]` accepted); basic strings with exactly the escapes
+// Grammar boundary of this projection: single-line inline tables, whose keys
+// read like the keys of a table body (a dotted key nests, a key outside TOML's
+// key grammar throws, the escapes of a quoted key stay literal); single- AND
+// multi-line arrays (inline `#` comments inside tolerated, trailing comma
+// and empty `[]` accepted); basic strings with exactly the escapes
 // `\" \\ \n \t` (an unknown `\x` yields `x`); literal strings verbatim;
 // Int64 decimal and `0x` hex; Double; bool. Int is tried before float so a
 // bare `2` stays `.int` — the int-vs-double distinction is load-bearing for
@@ -93,9 +95,10 @@ public enum Toml {
 
     /// The LOSSY dotted-path finisher: split on top-level dots, keeping quoted
     /// segments intact (`a."b.c"` → `["a", "b.c"]`), and strip each segment's
-    /// quote pair WITHOUT decoding escapes. `parseWithSpans` re-lexes keys
-    /// through this same finisher so the derived tree keeps the projection's
-    /// literal-escape key identity (see `scanDottedSegments`).
+    /// quote pair WITHOUT decoding escapes. `parseWithSpans` re-lexes entry
+    /// keys and headers through it, and the value reader inline-table keys, so
+    /// every key of the tree keeps the projection's literal-escape identity
+    /// (see `scanDottedSegments`).
     static func splitDottedPath(_ s: String) -> [String] {
         scanDottedSegments(s).map { unquoteKey($0.trimmingCharacters(in: .whitespaces)) }
     }
@@ -143,7 +146,8 @@ public enum Toml {
 
     // Internal (not private): the WRITERS of the strict nested tree —
     // `parseWithSpans`'s DOM fold (and therefore `parse`) builds through
-    // them. Do not fork them: the tree semantics `parse` promises live here.
+    // them, and the value reader builds an inline table through `write`. Do
+    // not fork them: the tree semantics `parse` promises live here.
 
     /// Set the value at `path`.
     static func write(_ table: inout [String: Value],

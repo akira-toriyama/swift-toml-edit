@@ -245,6 +245,62 @@ import Foundation
     #expect(t["trail"]?.asStringArray == ["x", "y"])
 }
 
+// MARK: - Inline-table keys
+
+// The keys of an inline table mean what the same keys mean in a table body: a
+// dotted key nests, a quoted dot does not, escapes stay literal, and the last
+// write wins.
+@Test(arguments: [
+    (["a.b = 1"], ["a": .table(["b": .int(1)])]),
+    (["a.b = 1", "a.c = 2"], ["a": .table(["b": .int(1), "c": .int(2)])]),
+    ([#""a.b" = 1"#], ["a.b": .int(1)]),
+    ([#"a . 'b.c'."d" = 1"#], ["a": .table(["b.c": .table(["d": .int(1)])])]),
+    ([#""a\tb".c = 1"#], [#"a\tb"#: .table(["c": .int(1)])]),
+    ([#""" = 1"#], ["": .int(1)]),
+    // Not valid TOML from here on: read all the same.
+    (["a = 1", "a = 2"], ["a": .int(2)]),
+    (["a.b = 1", "a = 2"], ["a": .int(2)]),
+    (["a = 1", "a.b = 2"], ["a": .table(["b": .int(2)])]),
+    (["a = {b = 1}", "a.c = 2"], ["a": .table(["b": .int(1), "c": .int(2)])]),
+    (["a.b = 1", ""], ["a": .table(["b": .int(1)])]),     // a trailing comma
+] as [([String], [String: Toml.Value])])
+func inlineTableKeysReadLikeBodyKeys(_ entries: [String], _ expected: [String: Toml.Value]) throws {
+    let source = "x = {\(entries.joined(separator: ", "))}\n"
+    #expect(try Toml.parse(source) == ["x": .table(expected)])
+    #expect(try Toml.Annotated(parsing: source).root.entry(forKey: "x")?.value == .table(expected))
+    #expect(try Toml.parse(entries.joined(separator: "\n")) == expected)
+}
+
+@Test(arguments: [
+    "a b", #""a" "b""#, #""a"b"#,        // more than one name between two dots
+    "", ".", "a.", ".a", "a..b",         // an empty name
+    "a+b", "é", "a.b/c",                 // outside the bare-key characters
+    #""a\qb""#, "\"a\rb\"",             // outside the grammar of a string
+])
+func invalidInlineTableKeyIsNotRead(_ key: String) throws {
+    let source = "before = 1\nx = {ok = 1, \(key) = 1}\n"
+    let error = Toml.ParseError(line: 2, message: "unrecognised value '{ok = 1, \(key) = 1}'")
+    #expect(throws: error) { try Toml.parse(source) }
+    #expect(throws: error) { try Toml.parseWithSpans(source) }
+    let x = try #require(try Toml.Annotated(parsing: source).root.entry(forKey: "x"))
+    #expect(x.value == nil)
+    #expect(throws: Toml.ParseError.self) { try Toml.parse("\(key) = 1\n") }
+}
+
+@Test func inlineTableKeysNestAtEveryDepth() throws {
+    let source = "x = [\n  {a.b = [{c.d = 1}]},\n  {e = {f.g = 2}},\n]\n"
+    #expect(try Toml.parse(source)["x"] == .array([
+        .table(["a": .table(["b": .array([.table(["c": .table(["d": .int(1)])])])])]),
+        .table(["e": .table(["f": .table(["g": .int(2)])])]),
+    ]))
+}
+
+@Test func bodyKeyReachesIntoTheTableADottedInlineKeyOpened() throws {
+    let r = try Toml.parseWithSpans("x = {a.b = 1}\nx.a.c = 2\n")
+    #expect(r.tree == ["x": .table(["a": .table(["b": .int(1), "c": .int(2)])])])
+    #expect(r.entrySpan(.key("x"), .key("a"), .key("c"))?.key == Toml.SourceSpan(line: 2, column: 1))
+}
+
 // MARK: - One string is one quoted token
 
 // Two strings with the comma between them missing also start and end with a

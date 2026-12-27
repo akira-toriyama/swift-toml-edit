@@ -22,19 +22,26 @@
 //     string take the scalar after it, a line break included, and answers
 //     that `"a\⏎b"` closes: the reader refuses a string with a "\n" in it.
 //
+// The keys of an inline table go through the functions that read the keys of a
+// table body:
+//   • `lexDottedPathStrict` holds the grammar. A key outside it refuses the
+//     whole value.
+//   • `splitDottedPath` names the parts. The escapes of a quoted key stay
+//     literal.
+//   • `write` sets the value. A dotted key nests, and the last write wins when
+//     a key comes twice, or as both a value and a table.
+//
 // Leniency the family's configs have always had, kept as it is:
 //   • Whitespace is Foundation's, wider than TOML's space and tab:
 //     `.whitespacesAndNewlines` around the value, `.whitespaces` around a
-//     piece of an array or an inline table.
+//     piece of an array or an inline table and around an inline-table key.
+//     Around the dots of a dotted key it is TOML's.
 //   • An empty piece is skipped: `[1,,2]`, and a trailing comma in an array
 //     or an inline table.
-//   • An inline-table key is the text before the first `=` of its piece, one
-//     pair of quotes removed: not validated, not split at dots, escapes left
-//     literal. A key written twice keeps the last value.
 //   • A number is whatever `Int64(_:)` and `Double(_:)` take: `007`, `1.`.
-//   • A lone CR in a string is content when the value is on one line, and
-//     refuses the value when it spans lines. `parse` has done both since
-//     3.0; neither is valid TOML.
+//   • A lone CR in a string that is not a key is content when the value is on
+//     one line, and refuses the value when it spans lines. `parse` has done
+//     both since 3.0; neither is valid TOML.
 
 import Foundation
 
@@ -133,12 +140,11 @@ private struct ValueReader {
             for piece in pieces(of: (r.lowerBound + 1)..<(r.upperBound - 1)) {
                 let entry = trimmed(piece, of: Self.space)
                 if entry.isEmpty { continue }
-                guard let eq = firstEquals(in: entry) else { return nil }
-                let key = trimmed(entry.lowerBound..<eq, of: Self.space)
-                guard !a[key].contains("\n"),
+                guard let eq = firstEquals(in: entry),
+                      let path = keyPath(trimmed(entry.lowerBound..<eq, of: Self.space)),
                       let value = read(trimmed((eq + 1)..<entry.upperBound, of: Self.space))
                 else { return nil }
-                table[Toml.unquoteKey(Self.string(a[key]))] = value
+                Toml.write(&table, path: path, value: value)
             }
             return .table(table)
         default:
@@ -152,6 +158,14 @@ private struct ValueReader {
             if let d = Double(raw) { return .double(d) }
             return nil
         }
+    }
+
+    /// The path the inline-table key in `r` names, or nil if `r` is not a TOML
+    /// key.
+    private func keyPath(_ r: Range<Int>) -> [String]? {
+        let key = Self.string(a[r])
+        guard (try? Toml.lexDottedPathStrict(key, line: 0)) != nil else { return nil }
+        return Toml.splitDottedPath(key)
     }
 
     /// Split `r`, the inside of an array or an inline table, at its commas:
