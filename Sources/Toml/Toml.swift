@@ -15,9 +15,10 @@
 // one behind `Annotated.Entry.value`, so the tree and the DOM can never
 // disagree about what a value means.
 //
-// Grammar boundary of this projection: single-line inline tables, whose keys
-// read like the keys of a table body (a dotted key nests, a key outside TOML's
-// key grammar throws, the escapes of a quoted key stay literal); single- AND
+// Grammar boundary of this projection: inline tables with no line break of
+// their own (an array inside one may span lines), whose keys read like the
+// keys of a table body (a dotted key nests, a key outside TOML's key grammar
+// throws, the escapes of a quoted key stay literal); single- AND
 // multi-line arrays (inline `#` comments inside tolerated, trailing comma
 // and empty `[]` accepted); basic strings with exactly the escapes
 // `\" \\ \n \t` (an unknown `\x` yields `x`); literal strings verbatim;
