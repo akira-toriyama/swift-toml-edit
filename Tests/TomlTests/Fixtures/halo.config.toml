@@ -5,18 +5,22 @@
 # The `#:schema` line above gives editors (taplo / Even Better TOML) key
 # + value completion and inline validation. halo writes this schema next
 # to your config on launch, and it's generated from halo's own config
-# parser (`halo --emit-schema`) — so it always matches the binary.
+# parser (`halo config --emit-schema`) — so it always matches the binary.
 #
-# Edits apply LIVE — halo watches this file and hot-reloads within ~0.4s,
-# no restart needed. Unknown / malformed keys keep their default, so a
-# typo can't break the ring. ([border] header is optional/cosmetic —
-# keys are read flat.)
+# Edits apply LIVE — halo watches this file and hot-reloads it once the
+# save settles, no restart needed. Unknown / malformed keys keep their
+# default, so a typo can't break the ring. A file that is not valid TOML
+# is ignored as a whole: halo keeps the settings in use, or starts on the
+# defaults. /tmp/halo.log names each mistake with its line. Keys must sit
+# under their [section] header; a key above the first header is ignored.
 
 [border]
 # Effect palette layered on the ring (mirrors facet's [border] effect):
-#   off | neon | cyber | vapor | kawaii | rainbow | chomp | random
-# (chomp = arcade blue ring blinking pellet-yellow / ghost-red; shares
-# the cross-app `chomp` effect with facet & wand.)
+#   neon | cyber | vapor | kawaii | rainbow | chomp | voltage | toxic
+#   ember | solar-veil | molten-vein | coin-op | arcane | biolume
+#   midas | spectre
+#   random — one of them, picked at launch and at each reload
+#   off    — no effect: the ring is drawn in `color`
 effect = "neon"
 # Soft outward glow.
 glow = true
@@ -59,8 +63,8 @@ apps = []
 # apps (Chrome, Calendar) won't move. Set shake = false to stay
 # permission-free.
 shake = true
-shake-amplitude = 10      # peak horizontal swing in points
-shake-duration-ms = 250   # total shake duration
+shake-amplitude = 10    # peak horizontal swing in points
+shake-duration-ms = 250 # total shake duration
 
 [sound]
 # Focus-sound: play a short audio cue when focus changes to another
@@ -69,8 +73,9 @@ shake-duration-ms = 250   # total shake duration
 # (aiff / wav / m4a / mp3 — anything NSSound reads) to enable it; leave
 # it empty and halo stays silent (halo ships no sound of its own).
 # Latest-wins — a fast alt-tab burst never stacks; only the newest plays.
-sound = ""                # audio file path; empty = off. e.g. "~/.local/share/sounds/window_focused.wav"
-sound-volume = 0.3        # 0.0 … 1.0
+#   sound = "~/.local/share/sounds/window_focused.wav"
+sound = ""         # audio file path; empty = off
+sound-volume = 0.3 # 0.0 … 1.0
 
 [pets]
 # Line-pets: small arcade sprites that ORBIT the focused window's ring,
@@ -79,7 +84,9 @@ sound-volume = 0.3        # 0.0 … 1.0
 # pet's silhouette is its own colour. Shared with facet & wand via sill.
 #   "chomp" — yellow chomping wedge
 #   "ghost" — red Blinky-style ghost (dome + eyes + skirt)
-line-pets = []            # e.g. ["chomp", "ghost"]; empty [] = off
-pet-scale = 1.5           # pet size multiplier (halo has no font-size to scale from)
-pet-lap-seconds = 8       # seconds for a pet to circle the window once — constant at
-                          # any window size (lower = faster chase, higher = lazier)
+# pet-scale: pet size multiplier (halo has no font-size to scale from).
+# pet-lap-seconds: seconds for a pet to circle the window once — constant
+# at any window size (lower = faster chase, higher = lazier).
+line-pets = []      # e.g. ["chomp", "ghost"]; empty [] = off
+pet-scale = 1.5
+pet-lap-seconds = 8

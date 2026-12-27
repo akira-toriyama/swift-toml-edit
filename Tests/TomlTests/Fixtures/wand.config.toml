@@ -15,9 +15,10 @@
 #     https://raw.githubusercontent.com/akira-toriyama/wand/main/config.toml
 #
 # wand only ever READS this file. Out-of-range / unknown values are
-# silently clamped to safe defaults rather than rejected — a typo
-# can never break the daemon. Validate explicitly with
-# `wand config --validate`.
+# clamped to safe defaults rather than rejected — a typo in a key or
+# a value can never break the daemon. A file that is not valid TOML is
+# refused whole: a running wand keeps the config it has, and wand does
+# not start on it. Validate explicitly with `wand config --validate`.
 
 
 # -----------------------------------------------------------------
@@ -39,6 +40,9 @@
 #
 # Sections:
 #   [exclude]                       — global: applies to every trigger
+#   [failsafe]                      — global, REQUIRED: stuck-button
+#                                     release (missing block = wand
+#                                     refuses to start)
 #
 #   [cast]                          — cast trigger (right-button + drag
 #                                     draws a shape; the wand "casts"
@@ -50,9 +54,8 @@
 #   [cast.overlay.trail]            — trail line itself
 #   [cast.overlay.badge]            — origin badge
 #   [cast.overlay.cards]            — assist-card cosmetics + effects
-#   [cast.chomp]                  — chomp special-theme knobs
-#                                     (only read under
-#                                      [cast].theme = "chomp")
+#   [cast.overlay.no-match]         — reaction when the stroke ends
+#                                     on no rule
 #   [cast.fire.burst]               — fire-moment particle burst
 #   [cast.fire.decal]               — post-fire ink decal
 #   [[cast.cursor.rule]]            — default: one cursor-anchored
@@ -104,13 +107,15 @@ apps = []
 # Maximum time (seconds) any mouse button may stay reported as
 # `down` before wand force-releases it. Catches both wand-origin
 # stuck states and external HID layers (Karabiner-Elements,
-# Logitech Options, KVMs) that drop the real up event.
+# Logitech Options, KVMs) that drop the real up event. A cast held
+# this long ends without firing.
 # Clamped 5..300.
 mouse-hold-timeout-seconds = 30
 
 # Emergency release key. Observed via NSEvent global monitor —
 # passively, so the underlying app still receives the key (Esc still
-# closes modals, cancels input, etc). The release sequence is
+# closes modals, cancels input, etc). It also ends a cast in
+# progress, without firing. The release sequence is
 # idempotent: releasing an un-held button is a no-op, so the
 # firehose of normal Esc presses is harmless. Only logs when wand
 # actually released something — quiet log = healthy, an entry =
@@ -155,7 +160,8 @@ intensity = "normal"
 # effects. Sets the colours for:
 #   trail   — color / color-no-match / color-outline (still
 #             overridable per-key under `[cast.overlay.trail]`)
-#   cards   — border / body / text / fires-body / fires-text
+#   cards   — border / body / text
+#   badge   — background
 #   fire    — burst.color (overridable under `[cast.fire.burst]`)
 # (Decal is intentionally not themed — it always uses the Splatoon
 # multi-team ink palette; that's the identity of the effect.)
@@ -163,12 +169,7 @@ intensity = "normal"
 #   "system"   — native look: OS control-accent trail on the system
 #                frosted blur (the default)
 #   "terminal" — classic phosphor green-on-near-black, amber secondary
-#   "chomp"    — ★ SPECIAL THEME. Arcade Chomp: yellow wedge chasing a
-#                black corridor flanked by neon-blue maze walls, with
-#                red-ghost no-match. Locks the trail render shape —
-#                `style`, `width`, `straighten-on-turn` under
-#                [cast.overlay.trail] are IGNORED. Replaces `width`
-#                with `[cast.chomp].size = "s" | "m" | "l"` (below).
+#   "chomp"    — arcade yellow on solid black, red no-match
 #   "rainbow"  — full-spectrum animated trail + cards
 #   "cobalt2"  — deep cobalt-blue, bright-gold accent
 #   "shades-of-purple" — purple-indigo, golden-yellow accent
@@ -178,7 +179,14 @@ intensity = "normal"
 #   "catppuccin-mocha" — soft pastel dark mauve
 #   "gruvbox"          — retro warm dark, orange accent
 #   "github-light"     — clean daytime white, link-blue (LIGHT)
-#   "catppuccin-latte" — warm-grey lavender (LIGHT)
+#
+# The named themes above are a CURATED SELECTION, not the whole catalog:
+# sill ships ~30 and adds to them, so an exhaustive list here would go
+# stale silently (it did — "catppuccin-latte" was listed here for weeks
+# after sill retired it). The authoritative list is the enum in
+# config.schema.json, regenerated with `wand config --emit-schema`; your
+# editor completes from it, and `wand config --validate` rejects a name
+# that is not in it.
 #
 # wand-only dynamic engine themes (no sill palette):
 #   "neon"     — per-frame cycling electric neon trail on violet cards
@@ -269,9 +277,10 @@ color-cycle-ms = 2000
 #                     moved enough to recognise any direction)
 #   color-no-match  — once the shape matches no rule (e.g. you set
 #                     up "RD" but drew "RL")
-# Accepts a name (blue red green orange purple pink yellow white
-# black, or "accent" for the system accent color), a hex string
-# ("#rgb" / "#rrggbb" / "#rrggbbaa"), or a reserved dynamic token:
+# Accepts a name (blue red green orange purple pink yellow teal
+# indigo brown gray white black cyan magenta, or "accent" for the
+# system accent color), a hex string ("#rgb" / "#rrggbb" /
+# "#rrggbbaa"), or a reserved dynamic token:
 #
 #   "rainbow"   — smooth hue cycle (~3s period)
 #   "neon"      — electric palette interpolated on a ~2s cycle
@@ -294,9 +303,6 @@ color-no-match = "#ef4444"
 #                          cell (every dot looks framed)
 #   ascii                — solid backing rect under each glyph
 #                          (terminal / cmatrix feel)
-# Under `[cast].theme = "chomp"` the outline drives the corridor's
-# flanking wall colour — the theme palette already supplies the
-# neon-arcade blue, so set this only to override.
 color-outline = ""
 
 # Trail width. Clamped 1..40. Meaning depends on `style`:
@@ -305,9 +311,6 @@ color-outline = ""
 #   ascii                    — thickness in fixed-size glyphs
 #   paws                     — scale multiplier on paw print size +
 #                              spacing
-#
-# IGNORED under `[cast].theme = "chomp"` — use
-# `[cast.chomp].size = "s" | "m" | "l"` instead.
 width = 3
 
 # Trail dash pattern preset. **Shape only — the trail's colour is
@@ -339,14 +342,6 @@ style = "normal"
 # path reads as a clean orthogonal polyline, held at full alpha,
 # then faded out across the window. Set to 0 for an instant clear
 # (matches the no-match behaviour). Clamped 0..2000.
-#
-# Under `[cast].theme = "chomp"` this value is mostly IGNORED —
-# the dedicated post-fire eat sequence (icon appears at the trail
-# tip, Pac-Man chomps toward it, "+N" popup floats up) uses its
-# own fixed 1.10 s hold + fade timing. The one knob still
-# respected is `final-hold-ms = 0`, which disables the hold path
-# entirely and skips the eat sequence too (matches the "hold off"
-# intent).
 final-hold-ms = 400
 
 # How committed past segments render once you turn (e.g. `D → L` in
@@ -356,9 +351,6 @@ final-hold-ms = 400
 #   false  — keep every sample as raw freehand; the trail follows
 #            the literal hand path, jitter included.
 # Recognition is unaffected either way — this is a render-only knob.
-#
-# IGNORED under `[cast].theme = "chomp"` — that theme forces
-# straighten-on-turn = true.
 straighten-on-turn = true
 
 
@@ -391,27 +383,27 @@ anim-enabled = true
 #   "explode"      — scales up briefly then fades
 #   "vibrate"      — shakes in place, then fades
 #   "fade"         — pure opacity fade
-#   "fireworks"    — bursts upward from the card with a particle pop
-#   "confetti"     — rains particles down past the card
+#   "fireworks"    — throws particles to the right, which then fall
+#   "confetti"     — throws particles to the left, which float up
 #   "random"       — pick a random one each time a card disappears
 #
 # Particle effects (`fireworks` / `confetti`) read most naturally on
 # `fire` — the moment a rule actually fires.
 #
 # `armed` is a separate, *continuous* cue layered on top of the
-# rainbow firing border while the stroke is still in progress (the
+# firing card's fill while the stroke is still in progress (the
 # card whose pattern would dispatch if you released right now).
 # Distinct from `fire` (one-shot at button-up); designed to read at
 # a glance without being distracting over a long stroke. Kinds:
-#   "off"      — no extra cue beyond the rainbow border (default)
+#   "off"      — no extra cue beyond the fill (default)
 #   "pulse"    — gentle scale breathing (~0.6s loop); calm
 #   "glow"     — outer halo pulsing alpha (~0.7s loop)
 #   "shake"    — high-frequency ±1 px tremor; "about to fire"
 #   "sparkle"  — twinkles around the card's perimeter
 #   "marching" — dashed border that scrolls ("marching ants")
 #
-# `line-pets` lists chomp "pets" walking the firing card's
-# outline, chasing each other in array order (first leads, the rest
+# `line-pets` lists the pets walking the firing card's outline,
+# chasing each other in array order (first leads, the rest
 # trail at a fixed gap). Mirrors `[tome.decoration].line-pets` on
 # the menu side so both surfaces share a vocabulary. Theme-
 # agnostic — each pet's silhouette is its own colour signature.
@@ -422,10 +414,10 @@ anim-enabled = true
 # Pet sizes scale with `font-size` below so a larger card gets
 # proportionally larger pets.
 [cast.overlay.cards]
-fire = "off"          # the firing card, on button-up
-cancel = "off"        # cards that became unreachable mid-gesture
-armed = "off"         # live cue on the firing card mid-stroke
-line-pets = []        # chomp pets orbiting the firing card
+fire = "off"   # the firing card, on button-up
+cancel = "off" # cards that became unreachable mid-gesture
+armed = "off"  # live cue on the firing card mid-stroke
+line-pets = [] # pets walking around the firing card
 
 # Card-text base font size in points. The arrow column rides at
 # `font-size + 1` so directional glyphs stay a hair taller than
@@ -451,41 +443,16 @@ fires-app-icon = true
 
 # Banner shown at the cursor when the in-progress gesture falls off
 # every reachable rule. Independent of `[cast].theme` — works under
-# any theme (chomp's red wall-flash on no-match is a separate,
-# theme-specific cue and stays under chomp).
+# any theme.
 #
 #   "off"       — no banner (default)
 #   "game-over" — arcade-style "GAME OVER" overlay anchored at the
 #                 cursor's upper-right (where the firing card would
 #                 have been). Scale-in pop on first appearance +
 #                 2 Hz blink while the stroke remains off every
-#                 rule. Pairs naturally with `[cast].theme =
-#                 "chomp"` but works under any theme.
+#                 rule.
 [cast.overlay.no-match]
 kind = "off"
-
-
-# -----------------------------------------------------------------
-# Cast theme — chomp special-theme knobs
-# -----------------------------------------------------------------
-# Only read when `[cast].theme = "chomp"`. Under every other theme
-# this block is ignored (a warning lists the dead keys). Picking
-# chomp as a theme also forces the trail's `style` /
-# `straighten-on-turn` and ignores `[cast.overlay.trail].width`
-# entirely — the arcade aesthetic is "the whole line, locked in",
-# so it gets its own scale knob below instead of mixing into the
-# per-style trail width.
-[cast.chomp]
-
-# Overall scale of the chomp trail. Replaces `width` under this
-# theme.
-#
-#   "s" — compact arcade-pixel-art feel (scale ≈ 2.0)
-#   "m" — calibrated baseline (scale ≈ 3.0)
-#   "l" — chunky / over-the-top (scale ≈ 4.5)
-#
-# Unknown values clamp to "m". Validate with `wand config --validate`.
-size = "m"
 
 
 # -----------------------------------------------------------------
@@ -498,16 +465,8 @@ size = "m"
 # Particle explosion at the cursor the moment a gesture fires.
 [cast.fire.burst]
 
-#   "off"           — no burst (default)
-#   "burst"         — omnidirectional particle explosion (~0.7s)
-#   "arcade-score"  — arcade Chomp bonus-tile readout: a yellow
-#                     monospaced "+N" floats up from the cursor
-#                     (~40pt over 800ms) and fades. The value is
-#                     picked at random per fire from the eight
-#                     canonical arcade scores (100 / 200 / 300 /
-#                     500 / 700 / 1000 / 2000 / 5000). Works under
-#                     any theme, but pairs naturally with
-#                     `[cast].theme = "chomp"`.
+#   "off"    — no burst (default)
+#   "burst"  — omnidirectional particle explosion (~0.7s)
 kind = "off"
 
 # Burst particle colour:
@@ -555,18 +514,17 @@ size = 60
 # `[[tome.cursor.item]]` is one row with the same action-type
 # vocabulary as `[[cast.cursor.rule]]`.
 #
-# The cursor-anchored target is captured at button-down, exactly
-# like the cast path, so the chosen item dispatches against the
-# window you middle-clicked on — not whatever happens to have focus
-# by the time you choose.
+# Items dispatch against the window you middle-clicked on — the
+# same cursor-anchored target as cast (see "IMPORTANT —
+# cursor-anchored matching" above the rule tables below).
 #
 # Two changes that need a daemon restart (the tap is baked into the
 # event mask at install): `enabled = false ↔ true` and `button`.
 # Surfaced in `wand daemon --show` as `pending-restart`.
 [tome]
-enabled = false                # opt-in
-button = "middle"              # "middle" | "side1" | "side2" | "right"
-modifiers = []                 # e.g. ["ctrl"] to require ctrl + middle
+enabled = false   # opt-in
+button = "middle" # "middle" | "side1" | "side2" | "right"
+modifiers = []    # e.g. ["ctrl"] to require ctrl + middle
 
 # Visual orientation of the panel:
 #   "list"            — vertical rows (default; full feature set)
@@ -587,16 +545,17 @@ layout = "list"
 #   "system"   — frosted-glass system blur, OS control-accent hover,
 #                .labelColor rows (the default)
 #   "terminal" — phosphor green hover (black text) on solid black
-#   "chomp"    — yellow accent on black with yellow rows; pairs with
-#                `[cast].theme = "chomp"` for a coordinated arcade look
+#   "chomp"    — yellow accent on black with yellow rows
 #   "rainbow"  — white rows on deep violet-black, hot-rose hover. Pair
 #                with `[tome.decoration.border].effect = "rainbow"` for the
 #                animated spectrum outline
 #   "cobalt2" / "shades-of-purple" / "tokyo-hack" / "github-dark" /
-#   "dracula" / "catppuccin-mocha" / "gruvbox" / "github-light" /
-#   "catppuccin-latte" — the shared sill catalog (hover <- primary,
-#                rows <- foreground, panel <- background). github-light
-#                and catppuccin-latte are LIGHT themes.
+#   "dracula" / "catppuccin-mocha" / "gruvbox" / "github-light"
+#              — the same CURATED SELECTION of the shared sill catalog
+#                as `[cast].theme` (hover <- primary, rows <- foreground,
+#                panel <- background; "github-light" is LIGHT). See the
+#                note under `[cast].theme` for why the list is partial
+#                and where the authoritative enum lives.
 #
 # wand-only dynamic engine themes (no sill palette):
 #   "neon"     — electric cyan hover on white rows, blue-black backdrop
@@ -672,7 +631,7 @@ close = "off"
 # decoration. Set `true` to restore the system menu shadow.
 shadow = false
 
-# Chomp "pets" that walk the panel's rounded outline. Default
+# Pets that walk the panel's rounded outline. Default
 # `[]` (no pets). Theme-agnostic — each pet's silhouette is its own
 # colour signature, so they stand alongside any `[tome].theme`.
 # When more than one is listed they chase each other around the rim
@@ -721,7 +680,7 @@ color-cycle-ms = 4000
 #   1     — hairline (thin rim, very subtle)
 #   2     — default; reads as a clean panel edge
 #   4     — bold ribbon
-#   8+    — chunky / arcade-pixel feel; pairs well with chomp / mono
+#   8+    — chunky / pixel-art feel; pairs well with chomp / mono
 width = 2
 
 
@@ -813,11 +772,13 @@ width = 2
 #   WAND_TARGET_BUNDLE_ID, WAND_TARGET_PID,
 #   WAND_TARGET_TITLE,     WAND_TARGET_FRAME (x,y,w,h)
 # Tome items additionally receive:
-#   SELECTION              the text selected in the focused element
-#                          at button-down (empty if none / AX not
-#                          granted). Use for translate / search /
-#                          send-to-app workflows. Untrusted — same
-#                          quoting caveat as WAND_TARGET_TITLE.
+#   WAND_SELECTION         the text selected in the focused element
+#                          at button-down. Use for translate /
+#                          search / send-to-app workflows. Untrusted
+#                          — same quoting caveat as WAND_TARGET_TITLE.
+# Every wand env var is WAND_-prefixed; a context that doesn't
+# exist is left unset (never empty), so commands can branch on
+# presence: [ -n "${WAND_SELECTION:-}" ] && …
 #
 # `icon` (`[[cast.cursor.rule]]` / `[[cast.focused.rule]]` /
 # `[[tome.cursor.item]]`) — optional icon
@@ -944,10 +905,10 @@ action-verb = "minimize"
 # # `{line}` substitution works on dynamic-item templates too.
 # [[tome.cursor.item]]
 # name = "Translate"
-# subtitle = "選択テキストを日本語へ"
+# subtitle = "Translate the selection to Japanese"
 # icon = "SF:globe"
 # action-type = "shell"
-# action-cmd  = "echo $SELECTION | translate --to ja"
+# action-cmd  = 'echo "$WAND_SELECTION" | translate --to ja'
 #
 # # App icon — `icon = "app:<bundle-id>"` pulls the actual icon of an
 # # installed app (running OR installed-but-inactive).
@@ -960,12 +921,18 @@ action-verb = "minimize"
 # # Tint — palette-colour an SF Symbol icon. Same colour grammar as
 # # the trail's `color`: named ("systemRed" / "red" / "orange" / …,
 # # "accent" for the system accent), or hex.
+# #
+# # `ax` verbs act on the target WINDOW (close / minimize / zoom /
+# # raise) — there is no file or Finder verb, so "Move to Trash" is a
+# # `shell` action. This osascript trashes Finder's current selection
+# # (wand has no file handle to pass, so it targets whatever Finder
+# # has selected; it is a no-op when Finder has no selection).
 # [[tome.cursor.item]]
 # name = "Move to Trash"
 # icon = "SF:trash"
 # tint = "systemRed"
-# action-type = "ax"
-# action-verb = "AXDelete"
+# action-type = "shell"
+# action-cmd  = "osascript -e 'tell application \"Finder\" to delete (selection as alias list)'"
 #
 # # Multi-colour palette — `tint-colors = [...]` applies SF Symbol's
 # # hierarchical / multicolor palette. Wins over a single `tint`.
