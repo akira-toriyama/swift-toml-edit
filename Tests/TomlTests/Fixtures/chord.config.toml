@@ -1,3 +1,4 @@
+#:schema ./config.schema.json
 # chord — user configuration template
 # https://github.com/akira-toriyama/chord
 #
@@ -51,6 +52,16 @@ fn-auto-arrows = true
 #   • keys:     "cmd + ctrl - f13"
 #   • mouse:    "mouse.side1"               (left | right | middle | side1 | side2)
 #   • scroll:   "ctrl - scroll.up"          (up | down | left | right)
+#   • v-key:    "MY_VKEY"                    (bare name from [v-key-aliases]; a
+#                                             vendor-HID key a ZMK `&vkey <id>`
+#                                             emits. No `$`. Needs the Input
+#                                             Monitoring grant — see README.
+#                                             "v-key" in [[fallbacks]] = any-vkey
+#                                             wildcard.)
+#
+# [v-key-aliases]   maps NAME = <id 1-255> for the vendor-HID v-keys above.
+#                   For a canon keyboard, copy the generated block from
+#                   canon's config/vkey-aliases.toml. (chord 0.10.0+)
 #
 # Modifier names:
 #   cmd | opt (= alt) | ctrl | shift | fn | hyper (= cmd+opt+ctrl+shift)
@@ -73,13 +84,24 @@ fn-auto-arrows = true
 #   action-noop     = true                    — eats the event
 #   action-set-var  = "wm"                    — v2: sets wm = 1
 #                                                (use action-set-value=N for ≠1)
+#   action-drag-scroll = true                 — hold the trigger, mouse
+#                                                movement scrolls and the
+#                                                cursor stays pinned
 #
 # Run shell AND post keys on the SAME press (Karabiner `to`-array
 # shape): declare both action-shell and action-keys on one binding.
 # The shell fires first, then the keys are posted:
-#   action-shell = "facet --view=tree --loading=2000"
+#   action-shell = "facet view --open tree --loading 2000"
 #   action-keys  = "ctrl - right"
 # (only this pair combines; noop / set-var stay single-action.)
+#
+# Post SEVERAL keystrokes on one press — give action-keys an array
+# (first element is primary, the rest fire in order):
+#   action-keys = ["cmd - a", "cmd - c"]      — select-all then copy
+# Optional inter-key delay for fast apps (terminals / editors / games)
+# that drop zero-interval synthetic keys; ms between keystrokes
+# (>0; no effect on a single key). Paced off the event-tap thread:
+#   action-keys-delay-ms = 20
 #
 # Optional secondary action that fires on the key's release:
 #   action-shell-on-up = "…"
@@ -109,6 +131,24 @@ fn-auto-arrows = true
 #
 # Shell actions get these env vars:
 #   CHORD_BINDING_NAME, CHORD_FRONTMOST_BUNDLE_ID
+
+
+# =====================================================================
+# Battery watch — split keyboard over the Imprint dongle (chord 3.1.0+)
+# =====================================================================
+# canon's dongle forwards each half's battery level as a vendor-HID
+# report. Run a command once per half when its level first reaches
+# `threshold`; chord then stays quiet for that half until it has
+# charged back to threshold + 5. The command gets
+# CHORD_BATTERY_SOURCE (the dongle's peripheral slot, 0 / 1) and
+# CHORD_BATTERY_PERCENT on top of the usual env vars. Levels arrive
+# on change only (a half stops sampling after 30 s idle), and a level
+# of 0 is a disconnected half, never 0 %. Needs the Input Monitoring
+# grant like v-keys. Both keys required.
+#
+# [battery]
+# threshold = 10                           # percent, 1–100
+# action-shell = "imprint-battery-notify"  # @name works here too
 
 
 # =====================================================================
@@ -146,6 +186,45 @@ fn-auto-arrows = true
 
 
 # =====================================================================
+# Pattern 2a — drag-scroll (chord 3.0.0+)
+# =====================================================================
+# Hold the trigger and move the mouse to SCROLL; the cursor stays put.
+# The mode lasts exactly as long as the press — the key-down opens it,
+# the paired release closes it — so any trigger with a real release
+# works (a key, a mouse button, a v-key). `apps` / `when-var` gate it
+# like any other binding.
+#
+# [[bindings]]
+# name = "drag-scroll"
+# input = "mouse.side2"
+# action-drag-scroll = true
+#
+# All four tuning keys are optional:
+#
+# [[bindings]]
+# name = "drag-scroll (vertical, gentle)"
+# input = "mouse.side2"
+# action-drag-scroll = true
+# action-drag-scroll-speed  = 0.4         # scroll px per pointer px (default 1.0)
+#                                         #   <1 still works on slow drags: the
+#                                         #   sub-pixel remainder is carried over
+# action-drag-scroll-axis   = "vertical"  # both (default) | vertical | horizontal
+# action-drag-scroll-invert = true        # negate both axes (default false) —
+#                                         #   flip this if it reads backwards
+# action-drag-scroll-max-ms = 10000       # watchdog ceiling (default 30000)
+#
+# max-ms is a safety net, not a feature: if the release event never
+# arrives (unplugged dongle, dropped v-key release report) the mode
+# would otherwise pin the cursor indefinitely. `chord daemon --reload`
+# and `--pause` also close it; `chord query --status` reports
+# `drag_scroll` while one is open.
+#
+# The pointer-motion tap is installed ONLY if a binding here declares
+# action-drag-scroll, and only captures while the trigger is held — a
+# keyboard-only config never pays for it.
+
+
+# =====================================================================
 # Pattern 2b — shell + keys on one press (Karabiner `to`-array style)
 # =====================================================================
 # Flash a facet overlay when navigating, without losing the nav key.
@@ -156,7 +235,7 @@ fn-auto-arrows = true
 # [[bindings]]
 # name = "facet tree, then nav right"
 # input = "ctrl - right"
-# action-shell = "facet --view=tree --loading=2000"
+# action-shell = "facet view --open tree --loading 2000"
 # action-keys  = "ctrl - right"
 
 
@@ -340,6 +419,11 @@ fn-auto-arrows = true
 #   • `bundle-id` is required and non-empty on each entry.
 #   • A per-app entry without an action-* field inherits the base
 #     row's action — useful when only one OS needs an override.
+#     An entry that DOES declare one REPLACES the base's action
+#     wholesale rather than merging with it, so an override can pick
+#     a different action kind (e.g. action-drag-scroll over a base
+#     action-keys). The down and on-up halves are independent:
+#     overriding the press action keeps an inherited action-*-on-up.
 #   • The base row's `when-var` / `hold-while` / etc. layer the
 #     same way (entry overrides base; otherwise inherit).
 

@@ -5,9 +5,14 @@
 # key + value completion and inline validation. perch writes this
 # schema next to your config on launch, and it's generated from
 # perch's own config parser (`perch config --emit-schema`) — so it always
-# matches the binary. Out-of-range / unknown values are clamped to
-# safe defaults at runtime regardless; the schema just surfaces the
-# mistake in your editor before you save.
+# matches the binary.
+#
+# A mistake here does not stop perch. A number out of range stops at the
+# nearest bound, and any other value that a key cannot hold leaves the
+# key at its default. A file that is not valid TOML is not used at all:
+# perch keeps the settings it has, or starts with the defaults, until
+# the file is fixed. `perch config --validate` lists every mistake with
+# its line, except unknown keyboard keys and roles. So does /tmp/perch.log.
 #
 # This file is the SOURCE OF TRUTH for what perch does. The app
 # never writes to it and never auto-generates an example — what
@@ -37,7 +42,7 @@
 active = "shift+space"
 
 # Key that dismisses an active overlay. Single key, no modifiers
-# (e.g. "esc", "q", "tab"). Unknown names silently fall back to esc.
+# (e.g. "esc", "q", "tab"). An unknown name means esc.
 # Inside hint mode, typing a non-letter or a letter that doesn't
 # match any label prefix also cancels — this knob is for users who
 # prefer a different "abort" key under their thumb.
@@ -49,7 +54,8 @@ cancel = "esc"
 # Characters used to label clickable elements, in priority order.
 # The first len(elements) characters are used; if there are more
 # elements than letters, two-character labels are generated from
-# the same alphabet ("a", "s", ..., "aa", "as", ...).
+# the same alphabet ("a", "s", ..., "ma", "ms", ...). A letter that
+# starts a two-character label is never a label of its own.
 #
 # Default order biases the keyboard home row (asdf jkl;) so a single
 # keystroke can hit the most prominent element on screen.
@@ -94,7 +100,6 @@ prioritise-center = true
 #
 # Light (dark text on a light pill):
 #   "github-light"     — clean daytime white; link-blue, system font.
-#   "catppuccin-latte" — warm-grey lavender light; purple accent.
 #
 # Adaptive:
 #   "system"           — NSColor.controlAccentColor + dark pill tint —
@@ -106,7 +111,7 @@ prioritise-center = true
 #   "random"           — pick a random theme at each launch / `daemon --reload`
 #                        (excludes "system").
 #
-# Unknown names clamp to "system" silently. perch always uses the
+# An unknown name means "system". perch always uses the
 # STATIC palette for a theme — the animated border / hue-cycling that
 # facet & wand layer on rainbow / chomp aren't part of perch's
 # transient overlay.
@@ -118,8 +123,7 @@ theme = "system"
 #   accent = "#ff85b3"
 # "system" (the default) lets the theme's palette accent win.
 # Any sill colour token overrides it — named colours (red / cyan /
-# …), `#rgb`, `#rrggbb`, `#rrggbbaa`. Anything else falls back to
-# "system" silently (typo can't break the daemon).
+# …), `#rgb`, `#rrggbb`, `#rrggbbaa`. Anything else means "system".
 accent = "system"
 
 # ---- Custom themes -----------------------------------------------
@@ -130,9 +134,8 @@ accent = "system"
 #   2. Built-in catalog (terminal / dracula / github-dark / ...)
 #   3. System default
 #
-# Names that shadow built-ins are silently ignored (a warning lands
-# in /tmp/perch.log) — pick a unique name like `my-theme`, `work`,
-# `presentation`, etc.
+# A palette with the name of a built-in theme is ignored — pick a
+# unique name like `my-theme`, `work`, `presentation`, etc.
 #
 # Example (commented — uncomment + edit + set `theme = "my-theme"`):
 # [overlay.themes.my-theme]
@@ -141,7 +144,7 @@ accent = "system"
 # text          = "#ffffff"     # unrolled label color
 # miss          = "#dc2626"     # red-flash override
 # pill-bg-alpha = 0.55          # 0..1 — lower = more frost shows
-# font          = "rounded"     # "mono" / "rounded" / "system"
+# font          = "rounded"     # "mono" / "rounded" / "system" / "menu"
 
 # Pill geometry preset — independent of `theme` (theme picks colors
 # + font; this picks the body shape).
@@ -158,7 +161,7 @@ accent = "system"
 #               Reinforces the "this label belongs to that UI piece"
 #               cue, at the cost of a few pts of width.
 #
-# Unknown values clamp to "pill" silently.
+# An unknown value means "pill".
 pill-shape = "pill"
 
 # Hint pill font size (pt). Clamped 8..32. The font FAMILY is
@@ -187,12 +190,13 @@ shortcut-badge = true
 # Hold-to-peek key — while held during hint mode, the overlay
 # temporarily hides so you can see the UI underneath. Release to
 # restore the pills. Single key, no modifiers (e.g. "space", "tab").
-# Empty disables the feature; unknown names silently disable per
-# typo-tolerance. Only applies to hint mode (`overlay --activate` /
-# `overlay --regional`); search / menu / grid modes are unaffected.
+# Empty disables the feature, and so does an unknown name. Works in
+# the hint modes (`overlay --activate` / `--regional` / `--vision`)
+# and the grid modes (`--grid` / `--rgrid`).
+# The search modes have no peek key: a query may hold a space.
 peek-key = "space"
 
-# Modifier-key badge — when a modifier is held during hint mode,
+# Modifier-key badge — when a modifier is held in hint mode or the grid,
 # decorate each pill's top-right corner so the user reads the
 # action that will fire on resolve without having to remember the
 # Cmd/Shift/Alt mapping.
@@ -200,10 +204,8 @@ peek-key = "space"
 #   "off"     — no badge (default — keeps pills clean).
 #   "glyph"   — show ⌃⌥⇧⌘ glyph only.
 #   "action"  — show glyph + verb: "⌘ Copy", "⇧ Right", "⌥ Focus",
-#               "⌘⇧ Chain". Highest legibility, slightly wider badge.
-#
-# Back-compat: `true` and `false` still parse (→ "glyph" / "off")
-# so older configs keep working.
+#               "⇧⌘ Chain"; in the grid "⌘ Move", "⇧ Right", "⇧⌘ Chain".
+#               Highest legibility, slightly wider badge.
 show-modifier-badge = "off"
 
 
@@ -214,8 +216,8 @@ show-modifier-badge = "off"
 # bare-resolve UX is preserved.
 #
 # Requires `[overlay].anim-enabled = true` (the global motion
-# kill-switch). With anim off, both knobs collapse to the
-# historical immediate-hide / 200ms-red-flash baseline.
+# kill-switch). With anim off, no effect plays, and the overlay hides
+# at once on a match and on a miss, without the red flash.
 [overlay.effect]
 
 # What pills do as the overlay APPEARS. `appear` has its OWN kind
@@ -223,8 +225,8 @@ show-modifier-badge = "off"
 # three channels use. Default `"pop"` keeps the historical 150ms
 # scale-in 0.85 → 1.0; pick another kind to pair an entrance with
 # a matching exit (e.g. `appear = "drop-in"` + `match = "rise"`).
-# Exit-side kinds (`fade` / `explode` / `drop` / etc.) silently
-# fall back to `"pop"` here — `appear` does not accept them.
+# `appear` does not accept the exit-side kinds (`fade` / `explode` /
+# `drop` / etc.).
 #
 #   "off"       — pills paint at full size, no delay.
 #   "pop"       — historical 150ms scale-in (default).
@@ -258,7 +260,7 @@ appear = "pop"
 #   "confetti"    — particles rain past the pill with gravity.
 #   "random"      — pick a random non-off kind each resolve.
 #
-# Unknown kinds clamp to "off" silently.
+# An unknown kind means "off".
 match = "off"
 
 # What happens on a missed keypress (a typed key that no label
@@ -282,7 +284,7 @@ match = "off"
 #     fills the screen.
 #   - `random` excludes `off` so a miss always shows motion.
 #
-# Unknown kinds clamp to "off" silently.
+# An unknown kind means "off".
 unmatch = "off"
 
 # What happens to pills that get FILTERED OUT mid-typing — e.g.
@@ -328,9 +330,9 @@ intensity = "normal"
 #   unmatch (all)     200ms  (also stretches the red-flash window)
 #   narrow (all)      180ms  (per eliminated pill)
 #
-# Clamped 0.1..5.0; out-of-range falls back to 1.0 silently. Useful
-# for screencasts (set to ~2.0 so viewers can see the effect kind)
-# or for users who think the default is too quick to notice.
+# Clamped 0.1..5.0. Useful for screencasts (set to ~2.0 so viewers
+# can see the effect kind) or for users who think the default is too
+# quick to notice.
 duration-scale = 1.0
 
 
@@ -362,12 +364,11 @@ glow = true
 # pairs cleanly with the pill 10pt corner radius.
 width = 1.5
 
-# Hue rotation period in integer milliseconds (the family
-# spelling) — the border's hue rotates around the color wheel over
-# this period, returning to its base color every cycle. Set to 0
-# to lock the color (rainbow then collapses to a static white
-# border). Clamped 0..120000.
-color-cycle-ms = 3000
+# Hue rotation period in seconds — the border's hue rotates around
+# the color wheel over this period, returning to its base color every
+# cycle. Set to 0 to lock the color (rainbow then collapses to a
+# static white border). Clamped 0..120.
+color-cycle-seconds = 3.0
 
 
 # ---- Overlay sound -----------------------------------------------
@@ -429,17 +430,17 @@ auto-click-on-unique = true
 # default covers everything users typically reach for a mouse
 # to click; remove entries to declutter dense panels.
 roles = [
-    "Button",
-    "MenuItem",
-    "MenuButton",
-    "CheckBox",
-    "RadioButton",
-    "PopUpButton",
-    "Link",
-    "TabGroup",
-    "Tab",
-    "TextField",
-    "SearchField",
+  "Button",
+  "MenuItem",
+  "MenuButton",
+  "CheckBox",
+  "RadioButton",
+  "PopUpButton",
+  "Link",
+  "TabGroup",
+  "Tab",
+  "TextField",
+  "SearchField",
 ]
 
 
@@ -519,6 +520,11 @@ min-size = 6
 #   <label> ,o       → reveal in Finder      (file-URL elements only)
 #   <label> ,u       → copy URL              (link / file elements)
 #   <label> ,s       → speak title via AVSpeechSynthesizer
+#   <label> ,m       → Cmd-click             (synthetic mouse click)
+#   <label> ,h       → Shift-click           (synthetic mouse click)
+#   <label> ,d       → double-click          (synthetic mouse click)
+#   <label> ,t       → triple-click          (synthetic mouse click)
+#   <label> ,g       → grid inside the element (see [grid].nest-min-size)
 #
 # Modifier-driven action mode (Cmd+as / Shift+as / Alt+as /
 # Cmd+Shift+as) is unaffected — chord is a modifier-less alternative.
@@ -558,7 +564,7 @@ min-size = 6
 # `cols × rows` controls the grid density. Default 12×8 — a 4K
 # display at this density gives ~160×135 px cells (close enough
 # for a single-step pick; M4-β recursive grid drills further).
-# Both clamp to 2..32; out-of-range values fall back to defaults.
+# Both clamp to 2..32.
 [grid]
 cols = 12
 rows = 8
@@ -580,9 +586,8 @@ max-depth = 3
 # `cols`/`rows` (which are the single-pass `overlay --grid` density)
 # because the recursive case wants FEWER cells per step so each
 # pick is a single-letter label (no 2-letter `aa`/`ab` chains).
-# Default 3×3 → at depth 3 you address 27 effective spots with
-# 9 keystrokes max; way under the alphabet length. Both clamp to
-# 2..32.
+# Default 3×3 → 9 labels per level, so three keystrokes at depth 3
+# pick one of 27×27 cells. Both clamp to 2..32.
 recursive-cols = 3
 recursive-rows = 3
 
@@ -606,5 +611,5 @@ nest-min-size = 100
 # smaller groups (closer to leaf-sized — i.e. closer to what hint
 # mode already labels). Both clamp to >= 0.
 [regional]
-min-width = 200                    # default
-min-height = 100                   # asymmetric: articles are wide
+min-width = 200  # default
+min-height = 100 # asymmetric: articles are wide

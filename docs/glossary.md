@@ -255,8 +255,9 @@ semantics, no in-place mutation) and deliberately minimal (YAGNI).
 
 ### golden
 Regression material vendored from the family's real configs. Measures
-byte-identity of unchanged blocks against real files. Drift (a real config
-changes and the golden goes stale) is tracked separately.
+byte-identity of unchanged blocks against real files. A golden is a sample of
+TOML syntax and does not follow the app's current settings: the five
+`*.config.toml` goldens are the apps' `config.toml` files as of 2026-12-27.
 - Code: RoundTripTests.swift
 - Related: [[fixture]] [[byte-identity]]
 
