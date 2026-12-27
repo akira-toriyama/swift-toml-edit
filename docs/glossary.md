@@ -13,7 +13,7 @@ prompts to Claude Code all use the names listed here. The goal is to keep the
 user and Claude Code from drifting apart on what a thing is called. Canonical
 names are 1:1 with code identifiers (`Annotated`, `parseWithSpans`, `SourceSpan`, …).
 
-STE is the atelier family's **one format-preserving TOML library** (Swift's
+STE is the swift app family's **one format-preserving TOML library** (Swift's
 missing toml_edit). This glossary defines **STE-specific terms only**. The
 **product vocabulary** of the config-editing side (facet's `isolate desktop`
 and friends) is not duplicated here; facet's glossary is the canon for it:
@@ -219,7 +219,7 @@ nearly slipped in during t-jx57).
 - Related: [[AoT]] [[edit ops]]
 
 ### Toml.Value
-The lossy, **frozen** consumer-facing value model. The projection the five
+The lossy, **frozen** consumer-facing value model. The projection the
 consumers import: no datetimes, integer radixes folded into `.int` (enough for
 the apps).
 - Code: Toml.swift
@@ -274,13 +274,13 @@ of real configs (goldens) and hand-written inputs for edit ops.
 - Related: [[golden]] [[edit ops]]
 
 ### Sill-1
-STE's place in the atelier refactor: the first wave, **replacing sill's lossy
-`Toml` module entirely**, with the five consumers (perch / wand / chord / facet
-/ ConfigSchema) migrating to it.
+STE's place in the refactor of the [[swift app family]]: the first wave,
+**replacing sill's lossy `Toml` module entirely**, with its consumers migrating
+to STE.
 - Code: (the whole repository)
-- Related: [[atelier family]] [[lossy projection]]
+- Related: [[swift app family]] [[lossy projection]]
 
-### atelier family
+### swift app family
 The group of projects in the wand lineage that includes STE. STE is their
 shared TOML foundation.
 - Related: [[Sill-1]]

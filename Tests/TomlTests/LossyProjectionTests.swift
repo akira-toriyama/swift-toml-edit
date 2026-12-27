@@ -3,7 +3,7 @@ import Foundation
 @testable import Toml
 
 // Behavioral contract of the LOSSY read projection (`parse` / `Value` / `Row`
-// + `SourceSpan` / accessors): what the five consumers depend on. Independent
+// + `SourceSpan` / accessors): what the consumers depend on. Independent
 // of the lossless `Annotated` round-trip (RoundTripTests).
 
 // MARK: - Value model

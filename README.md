@@ -76,7 +76,7 @@ Verified against the official `toml-test` v2.2.0 runner, pinned to TOML 1.0.0
 
 ## Why
 
-It is the shared TOML library for the [atelier](https://github.com/akira-toriyama)
+It is the shared TOML library for the [akira-toriyama](https://github.com/akira-toriyama)
 swift app family, whose `config.toml` files are hand-curated — the comments and
 layout are the documentation. A parser that throws them away on write is not an
 option. See `CLAUDE.md` for the design and invariants.
