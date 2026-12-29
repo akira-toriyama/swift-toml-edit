@@ -45,8 +45,6 @@ want only the values.
   other with `[[wikilink]]`s.
 - **Adding or renaming a term lands in the same PR as the code change** (family
   rule; the glossary never trails behind).
-- Pages publishing goes through `glossary-site`'s reusable workflow
-  (`.github/workflows/glossary.yml`).
 
 ## Core terms
 
